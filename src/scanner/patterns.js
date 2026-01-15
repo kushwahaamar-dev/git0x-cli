@@ -1,7 +1,5 @@
-/**
- * Secret Patterns with Format Validators
- * Each pattern includes regex, validation, and metadata
- */
+// secret detection patterns
+// each pattern has a regex, severity, and some metadata
 
 export const SECRET_PATTERNS = {
     // ===== AWS =====

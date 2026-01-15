@@ -10,7 +10,7 @@ const __dirname = dirname(__filename);
 
 const VERSION = '2.0.0';
 
-// ===== Colors =====
+// terminal colors
 const colors = {
     reset: '\x1b[0m',
     red: '\x1b[31m',
@@ -30,11 +30,10 @@ const log = {
     dim: (msg) => console.log(`${colors.dim}${msg}${colors.reset}`),
 };
 
-// ===== Imports =====
 import { scanContent } from '../src/scanner/engine.js';
 import { SECRET_PATTERNS } from '../src/scanner/patterns.js';
 
-// ===== Constants =====
+// files we actually care about scanning
 const SCANNABLE_EXTENSIONS = new Set([
     '.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs',
     '.py', '.rb', '.go', '.rs', '.java', '.kt', '.scala',
@@ -43,9 +42,10 @@ const SCANNABLE_EXTENSIONS = new Set([
     '.yml', '.yaml', '.json', '.xml', '.toml',
     '.env', '.properties', '.ini', '.cfg', '.conf',
     '.md', '.txt', '.sql', '.graphql', '.gql',
-    '.tf', '.tfvars', '.hcl', // Terraform
+    '.tf', '.tfvars', '.hcl',
 ]);
 
+// skip these, they're almost never what we want
 const DEFAULT_IGNORE = [
     'node_modules', '.git', 'dist', 'build', '.next', 'out',
     'vendor', '__pycache__', '.venv', 'venv', 'env',
@@ -56,7 +56,7 @@ const DEFAULT_IGNORE = [
 
 const SEVERITY_ORDER = { critical: 4, high: 3, medium: 2, low: 1 };
 
-// ===== Ignore File Parsing =====
+// parse ignore files (same format as .gitignore)
 function parseIgnoreFile(content) {
     return content
         .split('\n')
@@ -67,20 +67,18 @@ function parseIgnoreFile(content) {
 function loadIgnorePatterns(basePath) {
     const patterns = [...DEFAULT_IGNORE];
 
-    // Load .gitignore
     const gitignorePath = join(basePath, '.gitignore');
     if (existsSync(gitignorePath)) {
         try {
             patterns.push(...parseIgnoreFile(readFileSync(gitignorePath, 'utf-8')));
-        } catch (e) { /* ignore */ }
+        } catch (e) { }
     }
 
-    // Load .git0xignore
     const git0xignorePath = join(basePath, '.git0xignore');
     if (existsSync(git0xignorePath)) {
         try {
             patterns.push(...parseIgnoreFile(readFileSync(git0xignorePath, 'utf-8')));
-        } catch (e) { /* ignore */ }
+        } catch (e) { }
     }
 
     return patterns;
@@ -98,7 +96,7 @@ function matchesIgnorePattern(path, patterns) {
     return false;
 }
 
-// ===== Baseline (Allowlist) =====
+// load hashes of findings we should ignore (false positives user marked as ok)
 function loadBaseline(basePath) {
     const baselinePath = join(basePath, '.git0xbaseline');
     if (!existsSync(baselinePath)) return new Set();
@@ -116,7 +114,7 @@ function hashFinding(finding) {
     return createHash('sha256').update(str).digest('hex').substring(0, 16);
 }
 
-// ===== File Discovery =====
+// recursively get all files, respecting ignore patterns
 function getAllFiles(dir, ignorePatterns, files = []) {
     let entries;
     try {
@@ -142,13 +140,13 @@ function getAllFiles(dir, ignorePatterns, files = []) {
                     files.push(fullPath);
                 }
             }
-        } catch (e) { /* skip */ }
+        } catch (e) { }
     }
 
     return files;
 }
 
-// ===== Output Formatters =====
+// human readable output
 function formatHuman(results, resolvedPath) {
     if (results.length === 0) {
         log.success(`${colors.bold}No secrets detected${colors.reset}`);
@@ -174,6 +172,7 @@ function formatHuman(results, resolvedPath) {
     console.log(`${colors.red}${colors.bold}Found ${total} secret(s) in ${results.length} file(s)${colors.reset}\n`);
 }
 
+// json for CI/scripts
 function formatJSON(results, resolvedPath) {
     const output = {
         version: VERSION,
@@ -198,6 +197,7 @@ function formatJSON(results, resolvedPath) {
     console.log(JSON.stringify(output, null, 2));
 }
 
+// sarif for github code scanning
 function formatSARIF(results, resolvedPath) {
     const sarif = {
         $schema: 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json',
@@ -236,8 +236,8 @@ function formatSARIF(results, resolvedPath) {
     console.log(JSON.stringify(sarif, null, 2));
 }
 
+// github actions annotations
 function formatGitHub(results, resolvedPath) {
-    // GitHub Actions workflow commands
     for (const { file, findings } of results) {
         const relPath = relative(resolvedPath, file);
         for (const f of findings) {
@@ -247,7 +247,7 @@ function formatGitHub(results, resolvedPath) {
     }
 }
 
-// ===== Main Scan Command =====
+// main scan logic
 async function scanCommand(targetPath, options) {
     const {
         ci = false,
@@ -277,26 +277,20 @@ async function scanCommand(targetPath, options) {
             const content = readFileSync(file, 'utf-8');
             const findings = await scanContent(content, file);
 
-            // Filter by confidence
             let filtered = findings.filter(f => (f.confidence || 70) >= minConfidence);
-
-            // Filter by severity
             filtered = filtered.filter(f => SEVERITY_ORDER[f.severity || 'medium'] >= SEVERITY_ORDER[minSeverity]);
-
-            // Filter by baseline
             filtered = filtered.filter(f => !baseline.has(hashFinding(f)));
 
             if (filtered.length > 0) {
                 allFindings.push({ file, findings: filtered });
             }
-        } catch (e) { /* skip unreadable files */ }
+        } catch (e) { }
     }
 
     if (format === 'human') {
         console.log(`${colors.dim}Scanned ${files.length} files${colors.reset}\n`);
     }
 
-    // Output based on format
     switch (format) {
         case 'json':
             formatJSON(allFindings, resolvedPath);
@@ -319,7 +313,7 @@ async function scanCommand(targetPath, options) {
     return hasFindings;
 }
 
-// ===== Init Command =====
+// install pre-commit hook
 function initCommand() {
     const gitDir = resolve('.git');
 
@@ -335,28 +329,24 @@ function initCommand() {
 
     const hookPath = join(hooksDir, 'pre-commit');
 
-    // Use npx for robust fallback
     const hookScript = `#!/bin/sh
-# git0x pre-commit hook v${VERSION}
-# Automatically scans staged files for secrets
+# git0x pre-commit hook
 
 echo "🔍 git0x: Scanning staged files..."
 
-# Try global git0x first, fall back to npx
+# try global install first, fall back to npx
 if command -v git0x >/dev/null 2>&1; then
   SCANNER="git0x"
 else
   SCANNER="npx -y git0x"
 fi
 
-# Get staged files
 STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null)
 if [ -z "$STAGED" ]; then
   echo "✓ No files to scan"
   exit 0
 fi
 
-# Create temp directory for staged content
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
 
@@ -367,7 +357,6 @@ for FILE in $STAGED; do
   fi
 done
 
-# Run scan
 $SCANNER scan "$TEMP_DIR" --ci --min-severity high
 
 STATUS=$?
@@ -395,7 +384,7 @@ exit 0
     }
 }
 
-// ===== Baseline Command =====
+// create baseline from current findings (mark them as ok)
 function baselineCommand(targetPath) {
     const resolvedPath = resolve(targetPath || '.');
     const baselinePath = join(resolvedPath, '.git0xbaseline');
@@ -414,7 +403,7 @@ function baselineCommand(targetPath) {
                 for (const f of findings) {
                     hashes.push(`${hashFinding(f)}  # ${f.name} in ${relative(resolvedPath, file)}:${f.line}`);
                 }
-            } catch (e) { /* skip */ }
+            } catch (e) { }
         }
 
         if (hashes.length === 0) {
@@ -429,7 +418,7 @@ function baselineCommand(targetPath) {
     })();
 }
 
-// ===== Patterns Command =====
+// show all patterns grouped by severity
 function patternsCommand() {
     const patterns = Object.values(SECRET_PATTERNS);
     console.log(`${colors.bold}Detection Patterns (${patterns.length})${colors.reset}\n`);
@@ -449,7 +438,6 @@ function patternsCommand() {
     }
 }
 
-// ===== Help =====
 function printBanner() {
     console.log(`
 ${colors.bold}${colors.cyan}  git0x${colors.reset} ${colors.dim}v${VERSION}${colors.reset}
@@ -459,7 +447,7 @@ ${colors.dim}  Secret scanner for your codebase${colors.reset}
 
 function printHelp() {
     printBanner();
-    console.log(`${colors.bold}Usage:${colors.reset}
+    console.log(`Usage:
   git0x scan [path]      Scan directory for secrets
   git0x init             Install pre-commit hook
   git0x baseline [path]  Create baseline from current findings
@@ -467,25 +455,20 @@ function printHelp() {
   git0x --help           Show this help
   git0x --version        Show version
 
-${colors.bold}Scan Options:${colors.reset}
+Options:
   --ci                   Exit code 1 if secrets found
-  --format <type>        Output format: human, json, sarif, github
-  --min-severity <sev>   Minimum severity: critical, high, medium, low
-  --min-confidence <n>   Minimum confidence (0-100, default: 50)
+  --format <type>        Output: human, json, sarif, github
+  --min-severity <sev>   Filter: critical, high, medium, low
+  --min-confidence <n>   Minimum confidence (0-100)
 
-${colors.bold}Examples:${colors.reset}
-  git0x scan .                          Scan current directory
-  git0x scan src/ --format json         JSON output for CI
-  git0x scan . --min-severity high      Only high/critical
-  git0x scan . --format sarif > out.sarif   GitHub Code Scanning
-
-${colors.bold}Files:${colors.reset}
-  .git0xignore     Patterns to ignore (like .gitignore)
-  .git0xbaseline   Hashes of findings to ignore
+Examples:
+  git0x scan .
+  git0x scan src/ --format json
+  git0x scan . --min-severity high --ci
 `);
 }
 
-// ===== CLI Parser =====
+// cli arg parsing
 const args = process.argv.slice(2);
 const command = args[0];
 
@@ -502,7 +485,6 @@ const options = {
     minConfidence: parseInt(getArg('min-confidence', '50'), 10),
 };
 
-// ===== Route Commands =====
 switch (command) {
     case 'scan':
         printBanner();
