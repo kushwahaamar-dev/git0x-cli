@@ -128,6 +128,143 @@ export const SECRET_PATTERNS = {
         remediation: 'Rotate in Google Cloud Console > APIs & Services > Credentials.',
     },
 
+    // ===== AI Services =====
+    openai_api_key: {
+        name: 'OpenAI API Key',
+        pattern: /sk-[A-Za-z0-9]{48,}/g,
+        severity: 'critical',
+        description: 'OpenAI API key for GPT, DALL-E, and other AI services.',
+        remediation: 'Revoke at platform.openai.com/api-keys and create new key.',
+        validate: (match) => match.startsWith('sk-') && match.length >= 51,
+    },
+
+    openai_org_key: {
+        name: 'OpenAI Organization Key',
+        pattern: /org-[A-Za-z0-9]{24}/g,
+        severity: 'high',
+        description: 'OpenAI organization identifier.',
+        remediation: 'This is an org ID - ensure it is not paired with exposed API key.',
+    },
+
+    anthropic_api_key: {
+        name: 'Anthropic API Key',
+        pattern: /sk-ant-[A-Za-z0-9\-_]{40,}/g,
+        severity: 'critical',
+        description: 'Anthropic Claude API key.',
+        remediation: 'Revoke at console.anthropic.com and generate new key.',
+    },
+
+    google_gemini_key: {
+        name: 'Google Gemini API Key',
+        pattern: /AIza[0-9A-Za-z\-_]{35}/g,
+        severity: 'critical',
+        description: 'Google AI/Gemini API key for generative AI services.',
+        remediation: 'Revoke in Google AI Studio or Cloud Console.',
+        contextRequired: ['gemini', 'google', 'ai', 'generative'],
+    },
+
+    cohere_api_key: {
+        name: 'Cohere API Key',
+        pattern: /[A-Za-z0-9]{40}/g,
+        severity: 'high',
+        description: 'Cohere NLP API key.',
+        remediation: 'Rotate in Cohere dashboard.',
+        contextRequired: ['cohere', 'co.'],
+    },
+
+    huggingface_token: {
+        name: 'Hugging Face Token',
+        pattern: /hf_[A-Za-z0-9]{34,}/g,
+        severity: 'high',
+        description: 'Hugging Face API token for model access.',
+        remediation: 'Revoke at huggingface.co/settings/tokens.',
+    },
+
+    replicate_api_token: {
+        name: 'Replicate API Token',
+        pattern: /r8_[A-Za-z0-9]{37}/g,
+        severity: 'high',
+        description: 'Replicate API token for AI model hosting.',
+        remediation: 'Regenerate at replicate.com/account/api-tokens.',
+    },
+
+    mistral_api_key: {
+        name: 'Mistral AI API Key',
+        pattern: /[A-Za-z0-9]{32}/g,
+        severity: 'high',
+        description: 'Mistral AI API key.',
+        remediation: 'Rotate in Mistral console.',
+        contextRequired: ['mistral'],
+    },
+
+    together_api_key: {
+        name: 'Together AI API Key',
+        pattern: /[A-Fa-f0-9]{64}/g,
+        severity: 'high',
+        description: 'Together AI API key for inference.',
+        remediation: 'Regenerate in Together AI settings.',
+        contextRequired: ['together'],
+    },
+
+    deepseek_api_key: {
+        name: 'DeepSeek API Key',
+        pattern: /sk-[A-Za-z0-9]{32,}/g,
+        severity: 'high',
+        description: 'DeepSeek AI API key.',
+        remediation: 'Rotate in DeepSeek developer console.',
+        contextRequired: ['deepseek'],
+    },
+
+    groq_api_key: {
+        name: 'Groq API Key',
+        pattern: /gsk_[A-Za-z0-9]{52}/g,
+        severity: 'high',
+        description: 'Groq API key for fast inference.',
+        remediation: 'Revoke at console.groq.com/keys.',
+    },
+
+    perplexity_api_key: {
+        name: 'Perplexity API Key',
+        pattern: /pplx-[A-Za-z0-9]{48}/g,
+        severity: 'high',
+        description: 'Perplexity AI API key.',
+        remediation: 'Rotate in Perplexity API settings.',
+    },
+
+    voyage_api_key: {
+        name: 'Voyage AI API Key',
+        pattern: /pa-[A-Za-z0-9]{43}/g,
+        severity: 'high',
+        description: 'Voyage AI embeddings API key.',
+        remediation: 'Regenerate in Voyage AI dashboard.',
+    },
+
+    pinecone_api_key: {
+        name: 'Pinecone API Key',
+        pattern: /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/g,
+        severity: 'high',
+        description: 'Pinecone vector database API key.',
+        remediation: 'Rotate in Pinecone console.',
+        contextRequired: ['pinecone'],
+    },
+
+    weaviate_api_key: {
+        name: 'Weaviate API Key',
+        pattern: /[A-Za-z0-9]{50,}/g,
+        severity: 'high',
+        description: 'Weaviate vector database API key.',
+        remediation: 'Regenerate in Weaviate Cloud console.',
+        contextRequired: ['weaviate'],
+    },
+
+    fireworks_api_key: {
+        name: 'Fireworks AI API Key',
+        pattern: /fw_[A-Za-z0-9]{40,}/g,
+        severity: 'high',
+        description: 'Fireworks AI API key.',
+        remediation: 'Rotate in Fireworks AI dashboard.',
+    },
+
     // ===== Database URLs =====
     mongodb_url: {
         name: 'MongoDB Connection String',

@@ -38,18 +38,41 @@ git0x scan . --ci
 git0x scan . --min-confidence 70
 ```
 
-## What It Detects
+## What It Detects (50+ Patterns)
 
+**Cloud & Infrastructure**
 - AWS Access Keys & Secrets
-- Stripe API Keys
+- Google Cloud / Gemini API Keys
+- Heroku API Keys
+
+**Payment & SaaS**
+- Stripe API Keys (Live & Test)
+- SendGrid, Twilio API Keys
+
+**Code Hosting**
 - GitHub Personal Access Tokens
 - GitLab Tokens
-- Slack Bot Tokens
-- Google API Keys
-- Database Connection Strings (MongoDB, PostgreSQL, Redis)
-- JWT Secrets
-- Private Keys (RSA, SSH)
-- Generic API Keys & Passwords
+- NPM, PyPI Tokens
+
+**AI Services**
+- OpenAI API Keys
+- Anthropic (Claude) API Keys
+- Google Gemini Keys
+- Hugging Face Tokens
+- Cohere, Replicate, Mistral, Groq, Perplexity
+- Pinecone, Weaviate (Vector DBs)
+
+**Communication**
+- Slack Bot Tokens & Webhooks
+- Discord Bot Tokens & Webhooks
+
+**Databases**
+- MongoDB, PostgreSQL, MySQL, Redis URLs
+
+**Security**
+- Private Keys (RSA, SSH, EC)
+- JWT Tokens
+- Basic Auth Credentials
 
 ## Example Output
 
