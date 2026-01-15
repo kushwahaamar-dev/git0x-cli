@@ -1,0 +1,35 @@
+{
+    "name": "git0x",
+    "version": "1.0.0",
+    "description": "CLI tool to scan your code for exposed secrets before committing",
+    "main": "src/index.js",
+    "bin": {
+        "git0x": "./bin/git0x.js"
+    },
+    "type": "module",
+    "scripts": {
+        "test": "node bin/git0x.js scan ./test"
+    },
+    "keywords": [
+        "security",
+        "secrets",
+        "scanner",
+        "git",
+        "pre-commit",
+        "api-keys",
+        "credentials"
+    ],
+    "author": "Amar Kushwaha",
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/kushwahaamar-dev/git0x-cli"
+    },
+    "engines": {
+        "node": ">=18"
+    },
+    "files": [
+        "bin",
+        "src"
+    ]
+}
