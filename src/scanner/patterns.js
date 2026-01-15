@@ -265,6 +265,180 @@ export const SECRET_PATTERNS = {
         remediation: 'Rotate in Fireworks AI dashboard.',
     },
 
+    // ===== Cloud Platforms =====
+    supabase_key: {
+        name: 'Supabase API Key',
+        pattern: /eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+        severity: 'high',
+        description: 'Supabase anon or service role key (JWT format).',
+        remediation: 'Rotate in Supabase Dashboard > Settings > API.',
+        contextRequired: ['supabase'],
+    },
+
+    vercel_token: {
+        name: 'Vercel Token',
+        pattern: /[A-Za-z0-9]{24}/g,
+        severity: 'high',
+        description: 'Vercel deployment or API token.',
+        remediation: 'Delete token at vercel.com/account/tokens.',
+        contextRequired: ['vercel', 'VERCEL_TOKEN'],
+    },
+
+    cloudflare_api_token: {
+        name: 'Cloudflare API Token',
+        pattern: /[A-Za-z0-9_-]{40}/g,
+        severity: 'high',
+        description: 'Cloudflare API token.',
+        remediation: 'Revoke at dash.cloudflare.com/profile/api-tokens.',
+        contextRequired: ['cloudflare', 'CF_'],
+    },
+
+    cloudflare_global_key: {
+        name: 'Cloudflare Global API Key',
+        pattern: /[a-f0-9]{37}/g,
+        severity: 'critical',
+        description: 'Cloudflare Global API Key (full account access).',
+        remediation: 'Regenerate at dash.cloudflare.com/profile/api-tokens.',
+        contextRequired: ['cloudflare', 'CF_API_KEY'],
+    },
+
+    azure_storage_key: {
+        name: 'Azure Storage Account Key',
+        pattern: /[A-Za-z0-9+/]{86}==/g,
+        severity: 'critical',
+        description: 'Azure Storage account access key.',
+        remediation: 'Rotate in Azure Portal > Storage Account > Access Keys.',
+        contextRequired: ['azure', 'storage', 'AccountKey'],
+    },
+
+    azure_connection_string: {
+        name: 'Azure Connection String',
+        pattern: /DefaultEndpointsProtocol=https;AccountName=[^;]+;AccountKey=[A-Za-z0-9+/=]+/g,
+        severity: 'critical',
+        description: 'Azure Storage connection string with key.',
+        remediation: 'Rotate the account key in Azure Portal.',
+    },
+
+    digitalocean_token: {
+        name: 'DigitalOcean Token',
+        pattern: /dop_v1_[a-f0-9]{64}/g,
+        severity: 'high',
+        description: 'DigitalOcean personal access token.',
+        remediation: 'Revoke at cloud.digitalocean.com/account/api/tokens.',
+    },
+
+    digitalocean_spaces: {
+        name: 'DigitalOcean Spaces Key',
+        pattern: /DO[A-Z0-9]{18}/g,
+        severity: 'high',
+        description: 'DigitalOcean Spaces access key.',
+        remediation: 'Delete and recreate in Spaces settings.',
+    },
+
+    // ===== Productivity Tools =====
+    linear_api_key: {
+        name: 'Linear API Key',
+        pattern: /lin_api_[A-Za-z0-9]{40}/g,
+        severity: 'medium',
+        description: 'Linear issue tracker API key.',
+        remediation: 'Delete at linear.app/settings/api.',
+    },
+
+    notion_token: {
+        name: 'Notion Integration Token',
+        pattern: /secret_[A-Za-z0-9]{43}/g,
+        severity: 'medium',
+        description: 'Notion integration/API token.',
+        remediation: 'Regenerate in your Notion integration settings.',
+    },
+
+    airtable_api_key: {
+        name: 'Airtable API Key',
+        pattern: /key[A-Za-z0-9]{14}/g,
+        severity: 'medium',
+        description: 'Airtable personal API key.',
+        remediation: 'Regenerate at airtable.com/account.',
+    },
+
+    airtable_pat: {
+        name: 'Airtable Personal Access Token',
+        pattern: /pat[A-Za-z0-9]{14}\.[a-f0-9]{64}/g,
+        severity: 'medium',
+        description: 'Airtable personal access token.',
+        remediation: 'Revoke at airtable.com/account.',
+    },
+
+    // ===== Observability =====
+    datadog_api_key: {
+        name: 'Datadog API Key',
+        pattern: /[a-f0-9]{32}/g,
+        severity: 'high',
+        description: 'Datadog API key.',
+        remediation: 'Revoke in Datadog > Organization Settings > API Keys.',
+        contextRequired: ['datadog', 'DD_API_KEY'],
+    },
+
+    datadog_app_key: {
+        name: 'Datadog Application Key',
+        pattern: /[a-f0-9]{40}/g,
+        severity: 'high',
+        description: 'Datadog application key.',
+        remediation: 'Revoke in Datadog > Organization Settings > Application Keys.',
+        contextRequired: ['datadog', 'DD_APP_KEY'],
+    },
+
+    sentry_dsn: {
+        name: 'Sentry DSN',
+        pattern: /https:\/\/[a-f0-9]{32}@[a-z0-9]+\.ingest\.sentry\.io\/\d+/g,
+        severity: 'medium',
+        description: 'Sentry error tracking DSN.',
+        remediation: 'DSNs are often public, but rotate if sensitive.',
+    },
+
+    sentry_auth_token: {
+        name: 'Sentry Auth Token',
+        pattern: /sntrys_[A-Za-z0-9]{64,}/g,
+        severity: 'high',
+        description: 'Sentry authentication token.',
+        remediation: 'Revoke in Sentry > Settings > Auth Tokens.',
+    },
+
+    newrelic_api_key: {
+        name: 'New Relic API Key',
+        pattern: /NRAK-[A-Z0-9]{27}/g,
+        severity: 'high',
+        description: 'New Relic API key.',
+        remediation: 'Revoke in New Relic > API Keys.',
+    },
+
+    grafana_api_key: {
+        name: 'Grafana API Key',
+        pattern: /eyJr[A-Za-z0-9_-]+={0,2}/g,
+        severity: 'high',
+        description: 'Grafana API key.',
+        remediation: 'Revoke in Grafana > Configuration > API Keys.',
+        contextRequired: ['grafana'],
+    },
+
+    // ===== Payment & Finance =====
+    plaid_client_id: {
+        name: 'Plaid Client ID',
+        pattern: /[a-f0-9]{24}/g,
+        severity: 'medium',
+        description: 'Plaid client ID.',
+        remediation: 'Check Plaid dashboard for exposure.',
+        contextRequired: ['plaid', 'PLAID_CLIENT'],
+    },
+
+    plaid_secret: {
+        name: 'Plaid Secret',
+        pattern: /[a-f0-9]{30}/g,
+        severity: 'critical',
+        description: 'Plaid API secret.',
+        remediation: 'Rotate in Plaid dashboard.',
+        contextRequired: ['plaid', 'PLAID_SECRET'],
+    },
+
     // ===== Database URLs =====
     mongodb_url: {
         name: 'MongoDB Connection String',
