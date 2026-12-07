@@ -1,180 +1,169 @@
 #!/usr/bin/env node
 
+import { resolve, join, relative, basename } from 'path';
+import {
+    existsSync, readFileSync, writeFileSync, readdirSync, statSync,
+    chmodSync, mkdirSync, openSync, readSync, closeSync, realpathSync,
+} from 'fs';
 import { fileURLToPath } from 'url';
-import { dirname, resolve, join, relative, basename } from 'path';
-import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, chmodSync, mkdirSync } from 'fs';
 import { createHash } from 'crypto';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-
-const VERSION = '2.0.0';
-
-// terminal colors
-const colors = {
-    reset: '\x1b[0m',
-    red: '\x1b[31m',
-    green: '\x1b[32m',
-    yellow: '\x1b[33m',
-    blue: '\x1b[34m',
-    cyan: '\x1b[36m',
-    dim: '\x1b[2m',
-    bold: '\x1b[1m',
-};
-
-const log = {
-    error: (msg) => console.error(`${colors.red}✗${colors.reset} ${msg}`),
-    success: (msg) => console.log(`${colors.green}✓${colors.reset} ${msg}`),
-    warn: (msg) => console.log(`${colors.yellow}⚠${colors.reset} ${msg}`),
-    info: (msg) => console.log(`${colors.blue}ℹ${colors.reset} ${msg}`),
-    dim: (msg) => console.log(`${colors.dim}${msg}${colors.reset}`),
-};
-
-import { scanContent } from '../src/scanner/engine.js';
+import { scanContent, maskSecret, SCANNABLE_EXTENSIONS, SEVERITY_ORDER } from '../src/scanner/engine.js';
 import { SECRET_PATTERNS } from '../src/scanner/patterns.js';
 
-// files we actually care about scanning
-const SCANNABLE_EXTENSIONS = new Set([
-    '.js', '.ts', '.jsx', '.tsx', '.mjs', '.cjs',
-    '.py', '.rb', '.go', '.rs', '.java', '.kt', '.scala',
-    '.php', '.cs', '.cpp', '.c', '.h', '.hpp',
-    '.sh', '.bash', '.zsh', '.fish',
-    '.yml', '.yaml', '.json', '.xml', '.toml',
-    '.env', '.properties', '.ini', '.cfg', '.conf',
-    '.md', '.txt', '.sql', '.graphql', '.gql',
-    '.tf', '.tfvars', '.hcl',
-]);
+const VERSION = '2.0.0';
+const MAX_FILE_SIZE = 2 * 1024 * 1024;
+const SNIFF_BUF = Buffer.allocUnsafe(8192);
 
-// skip these, they're almost never what we want
+const C = {
+    reset: '\x1b[0m', red: '\x1b[31m', green: '\x1b[32m',
+    yellow: '\x1b[33m', blue: '\x1b[34m', cyan: '\x1b[36m', dim: '\x1b[2m', bold: '\x1b[1m',
+};
+const log = {
+    error: (m) => console.error(`${C.red}✗${C.reset} ${m}`),
+    success: (m) => console.log(`${C.green}✓${C.reset} ${m}`),
+    info: (m) => console.log(`${C.blue}ℹ${C.reset} ${m}`),
+};
+
 const DEFAULT_IGNORE = [
     'node_modules', '.git', 'dist', 'build', '.next', 'out',
     'vendor', '__pycache__', '.venv', 'venv', 'env',
     'target', 'bin', 'obj', '.idea', '.vscode',
-    '.gradle', '.maven', 'coverage', '.nyc_output',
-    '.terraform', '.serverless',
+    '.gradle', '.maven', 'coverage', '.nyc_output', '.terraform', '.serverless',
 ];
 
-const SEVERITY_ORDER = { critical: 4, high: 3, medium: 2, low: 1 };
+export const parseIgnoreFile = (content) =>
+    content.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
 
-// parse ignore files (same format as .gitignore)
-function parseIgnoreFile(content) {
-    return content
-        .split('\n')
-        .map(line => line.trim())
-        .filter(line => line && !line.startsWith('#'));
+export function compileIgnorePatterns(patterns) {
+    const exact = new Set(), dirSubs = [], suffixes = [], prefixes = [], subpaths = [];
+    for (const p of patterns) {
+        if (p.endsWith('/')) dirSubs.push(p.slice(0, -1));
+        else if (p.includes('**')) subpaths.push(p.replace('**/', ''));
+        else if (p.startsWith('*')) suffixes.push(p.slice(1));
+        else if (p.endsWith('*')) prefixes.push(p.slice(0, -1));
+        else exact.add(p);
+    }
+    return { exact, dirSubs, suffixes, prefixes, subpaths };
+}
+
+export function matchesIgnorePattern(targetPath, c) {
+    const name = basename(targetPath);
+    return (
+        c.exact.has(name) ||
+        c.dirSubs.some(d => targetPath.includes(d)) ||
+        c.suffixes.some(s => name.endsWith(s)) ||
+        c.prefixes.some(p => name.startsWith(p)) ||
+        c.subpaths.some(s => targetPath.includes(s))
+    );
 }
 
 function loadIgnorePatterns(basePath) {
     const patterns = [...DEFAULT_IGNORE];
-
-    const gitignorePath = join(basePath, '.gitignore');
-    if (existsSync(gitignorePath)) {
-        try {
-            patterns.push(...parseIgnoreFile(readFileSync(gitignorePath, 'utf-8')));
-        } catch (e) { }
+    for (const f of ['.gitignore', '.git0xignore']) {
+        const p = join(basePath, f);
+        if (existsSync(p)) {
+            try { patterns.push(...parseIgnoreFile(readFileSync(p, 'utf-8'))); } catch { }
+        }
     }
-
-    const git0xignorePath = join(basePath, '.git0xignore');
-    if (existsSync(git0xignorePath)) {
-        try {
-            patterns.push(...parseIgnoreFile(readFileSync(git0xignorePath, 'utf-8')));
-        } catch (e) { }
-    }
-
-    return patterns;
+    return compileIgnorePatterns(patterns);
 }
 
-function matchesIgnorePattern(path, patterns) {
-    const name = basename(path);
-    for (const pattern of patterns) {
-        if (pattern === name) return true;
-        if (pattern.endsWith('/') && path.includes(pattern.slice(0, -1))) return true;
-        if (pattern.startsWith('*') && name.endsWith(pattern.slice(1))) return true;
-        if (pattern.endsWith('*') && name.startsWith(pattern.slice(0, -1))) return true;
-        if (pattern.includes('**') && path.includes(pattern.replace('**/', ''))) return true;
+export function parseBaseline(content) {
+    const hashes = new Set();
+    for (const line of content.split('\n')) {
+        const hash = line.split('#')[0].trim();
+        if (hash) hashes.add(hash);
     }
-    return false;
+    return hashes;
 }
 
-// load hashes of findings we should ignore (false positives user marked as ok)
 function loadBaseline(basePath) {
-    const baselinePath = join(basePath, '.git0xbaseline');
-    if (!existsSync(baselinePath)) return new Set();
+    const p = join(basePath, '.git0xbaseline');
+    if (!existsSync(p)) return new Set();
+    try { return parseBaseline(readFileSync(p, 'utf-8')); } catch { return new Set(); }
+}
 
+export const hashFinding = (finding) =>
+    createHash('sha256').update(`${finding.name}:${finding.match}`).digest('hex').slice(0, 16);
+
+function isBinaryFile(filePath) {
+    let fd;
     try {
-        const content = readFileSync(baselinePath, 'utf-8');
-        return new Set(parseIgnoreFile(content));
-    } catch (e) {
-        return new Set();
+        fd = openSync(filePath, 'r');
+        const n = readSync(fd, SNIFF_BUF, 0, SNIFF_BUF.length, 0);
+        return SNIFF_BUF.subarray(0, n).includes(0);
+    } catch {
+        return true;
+    } finally {
+        if (fd !== undefined) try { closeSync(fd); } catch { }
     }
 }
 
-function hashFinding(finding) {
-    const str = `${finding.name}:${finding.match}`;
-    return createHash('sha256').update(str).digest('hex').substring(0, 16);
+function isScannableName(name) {
+    const lower = name.toLowerCase();
+    if (lower === 'dockerfile' || lower.startsWith('.env')) return true;
+    const dot = lower.lastIndexOf('.');
+    return dot !== -1 && SCANNABLE_EXTENSIONS.has(lower.slice(dot));
 }
 
-// recursively get all files, respecting ignore patterns
-function getAllFiles(dir, ignorePatterns, files = []) {
-    let entries;
+function getAllFiles(targetPath, ignore) {
+    const files = [];
+    const addIfScannable = (filePath) => {
+        try {
+            const st = statSync(filePath);
+            if (st.size <= MAX_FILE_SIZE && !isBinaryFile(filePath)) files.push(filePath);
+        } catch { }
+    };
+
     try {
-        entries = readdirSync(dir);
-    } catch (e) {
+        if (statSync(targetPath).isFile()) {
+            addIfScannable(targetPath);
+            return files;
+        }
+    } catch {
         return files;
     }
 
-    for (const entry of entries) {
-        const fullPath = join(dir, entry);
-
-        if (matchesIgnorePattern(fullPath, ignorePatterns)) continue;
-        if (matchesIgnorePattern(entry, ignorePatterns)) continue;
-
-        try {
-            const stat = statSync(fullPath);
-
-            if (stat.isDirectory()) {
-                getAllFiles(fullPath, ignorePatterns, files);
-            } else if (stat.isFile()) {
-                const ext = entry.includes('.') ? '.' + entry.split('.').pop().toLowerCase() : '';
-                if (SCANNABLE_EXTENSIONS.has(ext) || entry.startsWith('.env')) {
-                    files.push(fullPath);
-                }
-            }
-        } catch (e) { }
-    }
-
+    const walk = (dir) => {
+        let entries;
+        try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const entry of entries) {
+            const fullPath = join(dir, entry.name);
+            if (matchesIgnorePattern(fullPath, ignore)) continue;
+            if (entry.isDirectory()) walk(fullPath);
+            else if (entry.isFile() && isScannableName(entry.name)) addIfScannable(fullPath);
+        }
+    };
+    walk(targetPath);
     return files;
 }
 
-// human readable output
+const toRelPosix = (basePath, filePath) => (relative(basePath, filePath) || basename(filePath)).replace(/\\/g, '/');
+const toSarifLevel = (sev) => (sev === 'critical' ? 'error' : sev === 'high' ? 'warning' : 'note');
+
 function formatHuman(results, resolvedPath) {
     if (results.length === 0) {
-        log.success(`${colors.bold}No secrets detected${colors.reset}`);
-        console.log(`${colors.dim}Your code looks clean!${colors.reset}\n`);
+        log.success(`${C.bold}No secrets detected${C.reset}`);
+        console.log(`${C.dim}Your code looks clean!${C.reset}\n`);
         return;
     }
-
     let total = 0;
     for (const { file, findings } of results) {
-        const relPath = relative(resolvedPath, file);
-        console.log(`${colors.bold}${relPath}${colors.reset}`);
-
+        console.log(`${C.bold}${toRelPosix(resolvedPath, file)}${C.reset}`);
         for (const f of findings) {
             total++;
             const sev = f.severity || 'medium';
-            const sevColor = sev === 'critical' ? colors.red : sev === 'high' ? colors.yellow : colors.blue;
-            console.log(`  ${colors.dim}L${f.line}${colors.reset} ${sevColor}${sev.toUpperCase()}${colors.reset} ${f.name}`);
-            console.log(`     ${colors.dim}${f.match.substring(0, 50)}${f.match.length > 50 ? '...' : ''}${colors.reset}`);
+            const col = sev === 'critical' ? C.red : sev === 'high' ? C.yellow : C.blue;
+            console.log(`  ${C.dim}L${f.line}${C.reset} ${col}${sev.toUpperCase()}${C.reset} ${f.name}`);
+            console.log(`     ${C.dim}${f.masked || maskSecret(f.match)}${C.reset}`);
         }
         console.log();
     }
-
-    console.log(`${colors.red}${colors.bold}Found ${total} secret(s) in ${results.length} file(s)${colors.reset}\n`);
+    console.log(`${C.red}${C.bold}Found ${total} secret(s) in ${results.length} file(s)${C.reset}\n`);
 }
 
-// json for CI/scripts
-function formatJSON(results, resolvedPath) {
-    const output = {
+export function buildJSONReport(results, resolvedPath) {
+    return {
         version: VERSION,
         timestamp: new Date().toISOString(),
         path: resolvedPath,
@@ -183,23 +172,36 @@ function formatJSON(results, resolvedPath) {
             findings: results.reduce((acc, r) => acc + r.findings.length, 0),
         },
         results: results.map(({ file, findings }) => ({
-            file: relative(resolvedPath, file),
+            file: toRelPosix(resolvedPath, file),
             findings: findings.map(f => ({
                 line: f.line,
                 severity: f.severity,
                 name: f.name,
-                match: f.match.substring(0, 20) + '***',
+                match: f.masked || maskSecret(f.match),
                 confidence: f.confidence,
                 hash: hashFinding(f),
             })),
         })),
     };
-    console.log(JSON.stringify(output, null, 2));
 }
 
-// sarif for github code scanning
-function formatSARIF(results, resolvedPath) {
-    const sarif = {
+export function buildSARIFReport(results, resolvedPath) {
+    const rules = Object.entries(SECRET_PATTERNS).map(([id, p]) => ({
+        id,
+        name: p.name,
+        shortDescription: { text: p.name },
+        fullDescription: { text: p.description || p.name },
+        defaultConfiguration: { level: toSarifLevel(p.severity) },
+    }));
+    rules.push({
+        id: 'high_entropy',
+        name: 'High Entropy String',
+        shortDescription: { text: 'High Entropy String' },
+        fullDescription: { text: 'Detected high-randomness string near secret-related keywords.' },
+        defaultConfiguration: { level: 'warning' },
+    });
+
+    return {
         $schema: 'https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json',
         version: '2.1.0',
         runs: [{
@@ -208,24 +210,18 @@ function formatSARIF(results, resolvedPath) {
                     name: 'git0x',
                     version: VERSION,
                     informationUri: 'https://github.com/kushwahaamar-dev/git0x-cli',
-                    rules: Object.entries(SECRET_PATTERNS).map(([id, p]) => ({
-                        id,
-                        name: p.name,
-                        shortDescription: { text: p.name },
-                        fullDescription: { text: p.description || p.name },
-                        defaultConfiguration: { level: p.severity === 'critical' ? 'error' : p.severity === 'high' ? 'warning' : 'note' },
-                    })),
+                    rules,
                 },
             },
             results: results.flatMap(({ file, findings }) =>
                 findings.map(f => ({
-                    ruleId: f.patternKey || 'unknown',
-                    level: f.severity === 'critical' ? 'error' : f.severity === 'high' ? 'warning' : 'note',
+                    ruleId: f.patternKey || f.type || 'unknown',
+                    level: toSarifLevel(f.severity),
                     message: { text: `${f.name}: Secret detected` },
                     locations: [{
                         physicalLocation: {
-                            artifactLocation: { uri: relative(resolvedPath, file) },
-                            region: { startLine: f.line },
+                            artifactLocation: { uri: toRelPosix(resolvedPath, file) },
+                            region: { startLine: Math.max(1, f.line || 1) },
                         },
                     }],
                     fingerprints: { 'git0x/hash': hashFinding(f) },
@@ -233,13 +229,11 @@ function formatSARIF(results, resolvedPath) {
             ),
         }],
     };
-    console.log(JSON.stringify(sarif, null, 2));
 }
 
-// github actions annotations
 function formatGitHub(results, resolvedPath) {
     for (const { file, findings } of results) {
-        const relPath = relative(resolvedPath, file);
+        const relPath = toRelPosix(resolvedPath, file);
         for (const f of findings) {
             const level = f.severity === 'critical' || f.severity === 'high' ? 'error' : 'warning';
             console.log(`::${level} file=${relPath},line=${f.line}::${f.name}: Secret detected`);
@@ -247,203 +241,139 @@ function formatGitHub(results, resolvedPath) {
     }
 }
 
-// main scan logic
 async function scanCommand(targetPath, options) {
-    const {
-        ci = false,
-        minConfidence = 50,
-        minSeverity = 'low',
-        format = 'human',
-    } = options;
+    const { ci = false, minConfidence = 50, minSeverity = 'low', format = 'human' } = options;
+
+    if (!(minSeverity in SEVERITY_ORDER)) {
+        log.error(`Invalid --min-severity: ${minSeverity} (expected: critical, high, medium, low)`);
+        process.exit(1);
+    }
 
     const resolvedPath = resolve(targetPath || '.');
-
     if (!existsSync(resolvedPath)) {
         log.error(`Path not found: ${resolvedPath}`);
         process.exit(1);
     }
 
     if (format === 'human') {
-        console.log(`${colors.blue}🔍${colors.reset} Scanning ${colors.cyan}${resolvedPath}${colors.reset}...\n`);
+        printBanner();
+        console.log(`${C.blue}🔍${C.reset} Scanning ${C.cyan}${resolvedPath}${C.reset}...\n`);
     }
 
-    const ignorePatterns = loadIgnorePatterns(resolvedPath);
+    const minSevRank = SEVERITY_ORDER[minSeverity];
+    const files = getAllFiles(resolvedPath, loadIgnorePatterns(resolvedPath));
     const baseline = loadBaseline(resolvedPath);
-    const files = getAllFiles(resolvedPath, ignorePatterns);
     const allFindings = [];
 
     for (const file of files) {
         try {
-            const content = readFileSync(file, 'utf-8');
-            const findings = await scanContent(content, file);
-
-            let filtered = findings.filter(f => (f.confidence || 70) >= minConfidence);
-            filtered = filtered.filter(f => SEVERITY_ORDER[f.severity || 'medium'] >= SEVERITY_ORDER[minSeverity]);
-            filtered = filtered.filter(f => !baseline.has(hashFinding(f)));
-
-            if (filtered.length > 0) {
-                allFindings.push({ file, findings: filtered });
-            }
-        } catch (e) { }
+            const findings = await scanContent(readFileSync(file, 'utf-8'), file);
+            const filtered = findings.filter(f =>
+                (f.confidence ?? 70) >= minConfidence &&
+                (SEVERITY_ORDER[f.severity || 'medium'] || 0) >= minSevRank &&
+                !baseline.has(hashFinding(f))
+            );
+            if (filtered.length > 0) allFindings.push({ file, findings: filtered });
+        } catch { }
     }
 
-    if (format === 'human') {
-        console.log(`${colors.dim}Scanned ${files.length} files${colors.reset}\n`);
-    }
+    if (format === 'human') console.log(`${C.dim}Scanned ${files.length} files${C.reset}\n`);
 
-    switch (format) {
-        case 'json':
-            formatJSON(allFindings, resolvedPath);
-            break;
-        case 'sarif':
-            formatSARIF(allFindings, resolvedPath);
-            break;
-        case 'github':
-            formatGitHub(allFindings, resolvedPath);
-            break;
-        default:
-            formatHuman(allFindings, resolvedPath);
-    }
+    if (format === 'json') console.log(JSON.stringify(buildJSONReport(allFindings, resolvedPath), null, 2));
+    else if (format === 'sarif') console.log(JSON.stringify(buildSARIFReport(allFindings, resolvedPath), null, 2));
+    else if (format === 'github') formatGitHub(allFindings, resolvedPath);
+    else formatHuman(allFindings, resolvedPath);
 
     const hasFindings = allFindings.length > 0;
-    if (ci && hasFindings) {
-        process.exit(1);
-    }
-
+    if (ci && hasFindings) process.exit(1);
     return hasFindings;
 }
 
-// install pre-commit hook
 function initCommand() {
     const gitDir = resolve('.git');
-
     if (!existsSync(gitDir)) {
         log.error('Not a git repository. Run this from your project root.');
         process.exit(1);
     }
-
     const hooksDir = join(gitDir, 'hooks');
-    if (!existsSync(hooksDir)) {
-        mkdirSync(hooksDir, { recursive: true });
-    }
-
+    if (!existsSync(hooksDir)) mkdirSync(hooksDir, { recursive: true });
     const hookPath = join(hooksDir, 'pre-commit');
 
     const hookScript = `#!/bin/sh
 # git0x pre-commit hook
-
 echo "🔍 git0x: Scanning staged files..."
-
-# try global install first, fall back to npx
-if command -v git0x >/dev/null 2>&1; then
-  SCANNER="git0x"
-else
-  SCANNER="npx -y git0x"
-fi
-
+SCANNER="npx -y git0x"
+command -v git0x >/dev/null 2>&1 && SCANNER="git0x"
 STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null)
-if [ -z "$STAGED" ]; then
-  echo "✓ No files to scan"
-  exit 0
-fi
-
+[ -z "$STAGED" ] && echo "✓ No files to scan" && exit 0
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
-
 for FILE in $STAGED; do
   if [ -f "$FILE" ]; then
     mkdir -p "$TEMP_DIR/$(dirname "$FILE")" 2>/dev/null
     git show ":$FILE" > "$TEMP_DIR/$FILE" 2>/dev/null
   fi
 done
-
 $SCANNER scan "$TEMP_DIR" --ci --min-severity high
-
-STATUS=$?
-if [ $STATUS -ne 0 ]; then
-  echo ""
-  echo "❌ Commit blocked: secrets detected"
-  echo "   Remove secrets and try again, or use --no-verify to bypass."
+if [ $? -ne 0 ]; then
+  echo "\\n❌ Commit blocked: secrets detected\\n   Remove secrets or use --no-verify to bypass."
   exit 1
 fi
-
 echo "✓ No secrets detected"
-exit 0
 `;
 
     try {
         writeFileSync(hookPath, hookScript);
         chmodSync(hookPath, '755');
         log.success('Pre-commit hook installed!');
-        console.log(`${colors.dim}Location: ${hookPath}${colors.reset}`);
-        console.log(`\n${colors.green}git0x will scan your code before each commit.${colors.reset}`);
-        console.log(`${colors.dim}Bypass with: git commit --no-verify${colors.reset}\n`);
+        console.log(`${C.dim}Location: ${hookPath}${C.reset}\n${C.green}git0x will scan your code before each commit.${C.reset}\n${C.dim}Bypass with: git commit --no-verify${C.reset}\n`);
     } catch (e) {
         log.error(`Failed to install hook: ${e.message}`);
         process.exit(1);
     }
 }
 
-// create baseline from current findings (mark them as ok)
-function baselineCommand(targetPath) {
+async function baselineCommand(targetPath) {
     const resolvedPath = resolve(targetPath || '.');
-    const baselinePath = join(resolvedPath, '.git0xbaseline');
+    console.log(`${C.blue}📝${C.reset} Creating baseline from current findings...\n`);
 
-    console.log(`${colors.blue}📝${colors.reset} Creating baseline from current findings...\n`);
-
-    (async () => {
-        const ignorePatterns = loadIgnorePatterns(resolvedPath);
-        const files = getAllFiles(resolvedPath, ignorePatterns);
-        const hashes = [];
-
-        for (const file of files) {
-            try {
-                const content = readFileSync(file, 'utf-8');
-                const findings = await scanContent(content, file);
-                for (const f of findings) {
-                    hashes.push(`${hashFinding(f)}  # ${f.name} in ${relative(resolvedPath, file)}:${f.line}`);
-                }
-            } catch (e) { }
-        }
-
-        if (hashes.length === 0) {
-            log.info('No findings to baseline.');
-            return;
-        }
-
-        const content = `# git0x baseline - findings to ignore\n# Generated: ${new Date().toISOString()}\n\n${hashes.join('\n')}\n`;
-        writeFileSync(baselinePath, content);
-        log.success(`Created .git0xbaseline with ${hashes.length} entries`);
-        console.log(`${colors.dim}These findings will be ignored in future scans.${colors.reset}\n`);
-    })();
-}
-
-// show all patterns grouped by severity
-function patternsCommand() {
-    const patterns = Object.values(SECRET_PATTERNS);
-    console.log(`${colors.bold}Detection Patterns (${patterns.length})${colors.reset}\n`);
-
-    const grouped = { critical: [], high: [], medium: [], low: [] };
-    for (const p of patterns) {
-        (grouped[p.severity] || grouped.medium).push(p);
+    const files = getAllFiles(resolvedPath, loadIgnorePatterns(resolvedPath));
+    const hashes = [];
+    for (const file of files) {
+        try {
+            for (const f of await scanContent(readFileSync(file, 'utf-8'), file)) {
+                hashes.push(`${hashFinding(f)}  # ${f.name} in ${toRelPosix(resolvedPath, file)}:${f.line}`);
+            }
+        } catch { }
     }
 
+    if (hashes.length === 0) {
+        log.info('No findings to baseline.');
+        return;
+    }
+
+    const content = `# git0x baseline - findings to ignore\n# Generated: ${new Date().toISOString()}\n\n${hashes.join('\n')}\n`;
+    writeFileSync(join(resolvedPath, '.git0xbaseline'), content);
+    log.success(`Created .git0xbaseline with ${hashes.length} entries`);
+    console.log(`${C.dim}These findings will be ignored in future scans.${C.reset}\n`);
+}
+
+function patternsCommand() {
+    const patterns = Object.values(SECRET_PATTERNS);
+    console.log(`${C.bold}Detection Patterns (${patterns.length})${C.reset}\n`);
+    const grouped = { critical: [], high: [], medium: [], low: [] };
+    for (const p of patterns) (grouped[p.severity] || grouped.medium).push(p);
+
     for (const sev of ['critical', 'high', 'medium', 'low']) {
-        const c = sev === 'critical' ? colors.red : sev === 'high' ? colors.yellow : sev === 'medium' ? colors.blue : colors.dim;
-        console.log(`${c}${sev.toUpperCase()}${colors.reset}`);
-        for (const p of grouped[sev]) {
-            console.log(`  ${c}●${colors.reset} ${p.name}`);
-        }
+        const col = sev === 'critical' ? C.red : sev === 'high' ? C.yellow : sev === 'medium' ? C.blue : C.dim;
+        console.log(`${col}${sev.toUpperCase()}${C.reset}`);
+        for (const p of grouped[sev]) console.log(`  ${col}●${C.reset} ${p.name}`);
         console.log();
     }
 }
 
-function printBanner() {
-    console.log(`
-${colors.bold}${colors.cyan}  git0x${colors.reset} ${colors.dim}v${VERSION}${colors.reset}
-${colors.dim}  Secret scanner for your codebase${colors.reset}
-`);
-}
+const printBanner = () =>
+    console.log(`\n${C.bold}${C.cyan}  git0x${C.reset} ${C.dim}v${VERSION}${C.reset}\n${C.dim}  Secret scanner for your codebase${C.reset}\n`);
 
 function printHelp() {
     printBanner();
@@ -468,51 +398,44 @@ Examples:
 `);
 }
 
-// cli arg parsing
-const args = process.argv.slice(2);
-const command = args[0];
-
-function getArg(name, defaultVal = null) {
-    const idx = args.indexOf(`--${name}`);
-    if (idx === -1) return defaultVal;
-    return args[idx + 1] || defaultVal;
+function parseCLIArgs(argv) {
+    const valueFlags = new Set(['--format', '--min-severity', '--min-confidence']);
+    let targetPath;
+    for (let i = 1; i < argv.length; i++) {
+        if (valueFlags.has(argv[i])) { i++; continue; }
+        if (!argv[i].startsWith('-') && targetPath === undefined) targetPath = argv[i];
+    }
+    const getArg = (name, def) => {
+        const idx = argv.indexOf(`--${name}`);
+        return idx !== -1 && argv[idx + 1] ? argv[idx + 1] : def;
+    };
+    const conf = parseInt(getArg('min-confidence', '50'), 10);
+    return {
+        command: argv[0],
+        targetPath,
+        options: {
+            ci: argv.includes('--ci'),
+            format: getArg('format', 'human'),
+            minSeverity: getArg('min-severity', 'low'),
+            minConfidence: Number.isNaN(conf) ? 50 : conf,
+        },
+    };
 }
 
-const options = {
-    ci: args.includes('--ci'),
-    format: getArg('format', 'human'),
-    minSeverity: getArg('min-severity', 'low'),
-    minConfidence: parseInt(getArg('min-confidence', '50'), 10),
-};
+let isMain = false;
+try {
+    isMain = Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+} catch { }
 
-switch (command) {
-    case 'scan':
-        printBanner();
-        await scanCommand(args[1], options);
-        break;
-    case 'init':
-        printBanner();
-        initCommand();
-        break;
-    case 'baseline':
-        printBanner();
-        baselineCommand(args[1]);
-        break;
-    case 'patterns':
-        printBanner();
-        patternsCommand();
-        break;
-    case '--version':
-    case '-v':
-        console.log(`git0x v${VERSION}`);
-        break;
-    case '--help':
-    case '-h':
-    case undefined:
-        printHelp();
-        break;
-    default:
-        log.error(`Unknown command: ${command}`);
-        printHelp();
-        process.exit(1);
+if (isMain) {
+    const { command, targetPath, options } = parseCLIArgs(process.argv.slice(2));
+    switch (command) {
+        case 'scan': await scanCommand(targetPath, options); break;
+        case 'init': printBanner(); initCommand(); break;
+        case 'baseline': printBanner(); await baselineCommand(targetPath); break;
+        case 'patterns': printBanner(); patternsCommand(); break;
+        case '--version': case '-v': console.log(`git0x v${VERSION}`); break;
+        case '--help': case '-h': case undefined: printHelp(); break;
+        default: log.error(`Unknown command: ${command}`); printHelp(); process.exit(1);
+    }
 }

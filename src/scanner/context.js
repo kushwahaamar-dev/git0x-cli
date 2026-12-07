@@ -3,7 +3,6 @@
  * Analyzes code context to determine if a potential secret is real
  */
 
-// Keywords that strongly indicate a secret
 const SECRET_KEYWORDS = [
     'api_key', 'apikey', 'api-key',
     'secret', 'secret_key', 'secretkey',
@@ -19,81 +18,65 @@ const SECRET_KEYWORDS = [
     'webhook_secret', 'signing_secret',
 ];
 
-// Keywords that suggest test/example data
-const TEST_KEYWORDS = [
-    'test', 'spec', 'mock', 'fake', 'dummy', 'stub',
-    'fixture', 'sample', 'example', 'demo',
-    'placeholder', 'template', 'todo', 'fixme',
+const SECRET_KEYWORDS_RE = new RegExp(SECRET_KEYWORDS.join('|'), 'i');
+const TEST_KEYWORDS_RE = /test|spec|mock|fake|dummy|stub|fixture|sample|example|demo|placeholder|template|todo|fixme/i;
+const LOGGING_RE = /console\.(?:log|info|warn|error|debug)|print\s*\(|logger?\.(?:log|info|warn|error|debug)|puts\s|echo\s/i;
+const TEST_FILE_RE = /\.(?:test|spec|stories)\.[jt]sx?$|__(?:tests|mocks|fixtures)__|\/(?:tests?|fixtures?|mocks?)\/|\.example\./;
+const SENSITIVE_FILE_RE = /\.env(?:$|\.)|\.(?:pem|key)$|credentials|secrets|config\.(?:prod|production)/i;
+
+const VAR_EXTRACT_PATTERNS = [
+    /(?:const|let|var|export)\s+(\w+)\s*=/,
+    /(\w+)\s*[:=]\s*["'`]/,
+    /"?(\w+)"?\s*:\s*["'`]/,
+    /\.(\w+)\s*=\s*["'`]/,
+    /\[['"](\w+)['"]\]\s*=\s*["'`]/,
 ];
 
-// File path patterns indicating test files
-const TEST_FILE_PATTERNS = [
-    /\.(test|spec)\.[jt]sx?$/,
-    /__(tests|mocks|fixtures)__/,
-    /\/tests?\//,
-    /\/fixtures?\//,
-    /\/mocks?\//,
-    /\.stories\.[jt]sx?$/,
-    /\.example\./,
-];
+export function buildLineOffsets(content) {
+    const offsets = [];
+    let pos = content.indexOf('\n');
+    while (pos !== -1) {
+        offsets.push(pos);
+        pos = content.indexOf('\n', pos + 1);
+    }
+    return offsets;
+}
 
-// File paths indicating sensitive files
-const SENSITIVE_FILE_PATTERNS = [
-    /\.env($|\.)/,
-    /\.pem$/,
-    /\.key$/,
-    /credentials/i,
-    /secrets/i,
-    /config\.(prod|production)/i,
-];
+export function getLineNumber(lineOffsets, index) {
+    let lo = 0;
+    let hi = lineOffsets.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (lineOffsets[mid] < index) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo + 1;
+}
 
-/**
- * Extract variable name from assignment context
- */
 export function extractVariableName(line) {
-    // Match common assignment patterns
-    const patterns = [
-        /(?:const|let|var|export)\s+(\w+)\s*=/,           // JS variable
-        /(\w+)\s*[:=]\s*["'`]/,                            // Key: "value" or key = "value"
-        /"?(\w+)"?\s*:\s*["'`]/,                           // JSON key
-        /(\w+)\s*=\s*["'`]/,                               // Assignment
-        /\.(\w+)\s*=\s*["'`]/,                             // Property assignment
-        /\[['"](\w+)['"]\]\s*=\s*["'`]/,                   // Bracket notation
-    ];
-
-    for (const pattern of patterns) {
-        const match = line.match(pattern);
+    for (let i = 0; i < VAR_EXTRACT_PATTERNS.length; i++) {
+        const match = VAR_EXTRACT_PATTERNS[i].exec(line);
         if (match) return match[1];
     }
-
     return null;
 }
 
-/**
- * Check if variable name suggests a secret
- */
 export function isSecretVariableName(name) {
-    if (!name) return false;
-    const lower = name.toLowerCase();
-    return SECRET_KEYWORDS.some(kw => lower.includes(kw));
+    return Boolean(name) && SECRET_KEYWORDS_RE.test(name);
 }
 
-/**
- * Check if content around match contains secret keywords
- */
+export function hasAnySecretKeyword(content) {
+    return SECRET_KEYWORDS_RE.test(content);
+}
+
 export function hasSecretKeywordsNearby(content, matchIndex, range = 50) {
-    const start = Math.max(0, matchIndex - range);
-    const end = Math.min(content.length, matchIndex + range);
-    const context = content.substring(start, end).toLowerCase();
-
-    return SECRET_KEYWORDS.some(kw => context.includes(kw));
+    const start = matchIndex > range ? matchIndex - range : 0;
+    const end = matchIndex + range < content.length ? matchIndex + range : content.length;
+    return SECRET_KEYWORDS_RE.test(content.slice(start, end));
 }
 
-/**
- * Check if line appears to be a comment
- */
 export function isComment(line) {
-    const trimmed = line.trim();
+    const trimmed = line.trimStart();
     return (
         trimmed.startsWith('//') ||
         trimmed.startsWith('#') ||
@@ -105,55 +88,28 @@ export function isComment(line) {
     );
 }
 
-/**
- * Check if match appears in a string that's being logged/printed
- */
 export function isLoggingStatement(line) {
-    const lower = line.toLowerCase();
-    return (
-        /console\.(log|info|warn|error|debug)/.test(lower) ||
-        /print\s*\(/.test(lower) ||
-        /logger?\.(log|info|warn|error|debug)/.test(lower) ||
-        /puts\s/.test(lower) ||
-        /echo\s/.test(lower)
-    );
+    return LOGGING_RE.test(line);
 }
 
-/**
- * Check if file path indicates a test file
- */
 export function isTestFile(filePath) {
-    return TEST_FILE_PATTERNS.some(pattern => pattern.test(filePath));
+    return TEST_FILE_RE.test(filePath);
 }
 
-/**
- * Check if file path indicates a sensitive file
- */
 export function isSensitiveFile(filePath) {
-    return SENSITIVE_FILE_PATTERNS.some(pattern => pattern.test(filePath));
+    return SENSITIVE_FILE_RE.test(filePath);
 }
 
-/**
- * Check if line contains test/example indicators
- */
 export function hasTestIndicators(line) {
-    const lower = line.toLowerCase();
-    return TEST_KEYWORDS.some(kw => lower.includes(kw));
+    return TEST_KEYWORDS_RE.test(line);
 }
 
-/**
- * Full context analysis for a potential secret
- */
 export function analyzeContext(content, match, matchIndex, filePath = '') {
-    // Get the line containing the match
     const lineStart = content.lastIndexOf('\n', matchIndex - 1) + 1;
     const lineEnd = content.indexOf('\n', matchIndex);
-    const line = content.substring(lineStart, lineEnd === -1 ? undefined : lineEnd);
+    const line = content.slice(lineStart, lineEnd === -1 ? content.length : lineEnd);
 
-    // Extract variable name
     const variableName = extractVariableName(line);
-
-    // Calculate confidence adjustments
     const signals = {
         variableName,
         isSecretVariable: isSecretVariableName(variableName),
@@ -166,15 +122,10 @@ export function analyzeContext(content, match, matchIndex, filePath = '') {
         line: line.trim(),
     };
 
-    // Calculate confidence modifier (-50 to +50)
     let modifier = 0;
-
-    // Positive signals (increase confidence)
     if (signals.isSecretVariable) modifier += 25;
     if (signals.hasNearbyKeywords) modifier += 15;
     if (signals.isSensitiveFile) modifier += 20;
-
-    // Negative signals (decrease confidence)
     if (signals.isInComment) modifier -= 25;
     if (signals.isTestFile) modifier -= 30;
     if (signals.hasTestIndicators) modifier -= 35;
@@ -189,6 +140,7 @@ export function analyzeContext(content, match, matchIndex, filePath = '') {
 export default {
     extractVariableName,
     isSecretVariableName,
+    hasAnySecretKeyword,
     hasSecretKeywordsNearby,
     isComment,
     isLoggingStatement,

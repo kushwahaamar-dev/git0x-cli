@@ -1,167 +1,123 @@
-/**
- * Entropy Analysis Module (Improved)
- * Stricter thresholds and better integration with filters
- */
-
 import { isFalsePositive } from './filters.js';
-import { hasSecretKeywordsNearby } from './context.js';
+import { hasAnySecretKeyword, hasSecretKeywordsNearby, buildLineOffsets, getLineNumber } from './context.js';
 
-/**
- * Calculate Shannon entropy of a string
- * @param {string} str - Input string
- * @returns {number} - Entropy (0-8 for ASCII)
- */
+const LUT_SIZE = 512;
+const LOG2_LUT = Float64Array.from({ length: LUT_SIZE + 1 }, (_, i) => (i > 0 ? Math.log2(i) : 0));
+const ASCII_FREQ = new Int32Array(256);
+const ASCII_USED = new Uint8Array(256);
+
+const EXTRACTION_PATTERNS = [
+    { regex: /"([^"\n\r]{24,200})"/g, type: 'double_quoted' },
+    { regex: /'([^'\n\r]{24,200})'/g, type: 'single_quoted' },
+    { regex: /`([^`\n\r]{24,200})`/g, type: 'template' },
+    { regex: /[=:]\s*([A-Za-z0-9+/=_-]{24,200})\s*(?:[,;\n\r]|$)/g, type: 'assignment' },
+];
+
 export function calculateEntropy(str) {
-    if (!str || str.length === 0) return 0;
-
+    if (!str || str.length <= 1) return 0;
     const len = str.length;
-    const frequencies = {};
+    let usedCount = 0;
+    let extra = null;
 
-    for (const char of str) {
-        frequencies[char] = (frequencies[char] || 0) + 1;
+    for (let i = 0; i < len; i++) {
+        const code = str.charCodeAt(i);
+        if (code < 256) {
+            if (ASCII_FREQ[code] === 0) ASCII_USED[usedCount++] = code;
+            ASCII_FREQ[code]++;
+        } else {
+            if (!extra) extra = new Map();
+            extra.set(code, (extra.get(code) || 0) + 1);
+        }
     }
 
-    let entropy = 0;
-    for (const freq of Object.values(frequencies)) {
-        const probability = freq / len;
-        entropy -= probability * Math.log2(probability);
+    let sum = 0;
+    for (let i = 0; i < usedCount; i++) {
+        const b = ASCII_USED[i];
+        const f = ASCII_FREQ[b];
+        ASCII_FREQ[b] = 0;
+        sum += f * (f <= LUT_SIZE ? LOG2_LUT[f] : Math.log2(f));
+    }
+    if (extra) {
+        for (const f of extra.values()) {
+            sum += f * (f <= LUT_SIZE ? LOG2_LUT[f] : Math.log2(f));
+        }
     }
 
-    return entropy;
+    const h = (len <= LUT_SIZE ? LOG2_LUT[len] : Math.log2(len)) - sum / len;
+    return h > 0 ? h : 0;
 }
 
-/**
- * Calculate normalized entropy (0-1 scale)
- * Accounts for string length
- */
 export function calculateNormalizedEntropy(str) {
     if (!str || str.length <= 1) return 0;
-
-    const entropy = calculateEntropy(str);
-    const maxEntropy = Math.log2(str.length);
-
-    return maxEntropy > 0 ? entropy / maxEntropy : 0;
+    const maxH = str.length <= LUT_SIZE ? LOG2_LUT[str.length] : Math.log2(str.length);
+    return maxH > 0 ? calculateEntropy(str) / maxH : 0;
 }
 
-/**
- * Analyze character class diversity
- * Real secrets typically use multiple character classes
- */
 export function analyzeCharacterClasses(str) {
-    const classes = {
-        lowercase: /[a-z]/.test(str),
-        uppercase: /[A-Z]/.test(str),
-        digits: /[0-9]/.test(str),
-        special: /[^a-zA-Z0-9]/.test(str),
-    };
-
-    const classCount = Object.values(classes).filter(Boolean).length;
-
-    return {
-        ...classes,
-        count: classCount,
-        hasMultiple: classCount >= 2,
-    };
+    let lowercase = false, uppercase = false, digits = false, special = false;
+    for (let i = 0; i < str.length; i++) {
+        const c = str.charCodeAt(i);
+        if (c >= 97 && c <= 122) lowercase = true;
+        else if (c >= 65 && c <= 90) uppercase = true;
+        else if (c >= 48 && c <= 57) digits = true;
+        else special = true;
+        if (lowercase && uppercase && digits && special) break;
+    }
+    const count = lowercase + uppercase + digits + special;
+    return { lowercase, uppercase, digits, special, count, hasMultiple: count >= 2 };
 }
 
-/**
- * Check if string appears to be a real secret based on entropy analysis
- * Much stricter than before - requires multiple signals
- */
-export function isLikelySecret(str, content = '', matchIndex = 0) {
-    // Minimum length for entropy-only detection (stricter)
-    if (str.length < 24) return { likely: false, reason: 'too_short' };
+function calculateEntropyConfidence(str, entropy, hasContext, charClasses) {
+    let confidence = 30;
+    if (entropy > 5.5) confidence += 20;
+    else if (entropy > 5.0) confidence += 10;
+    if (str.length >= 32) confidence += 10;
+    else if (str.length >= 24) confidence += 5;
+    if (hasContext) confidence += 20;
+    if (charClasses.count >= 3) confidence += 10;
+    return Math.min(100, confidence);
+}
 
-    // Maximum length sanity check
+export function isLikelySecret(str, content = '', matchIndex = 0) {
+    if (str.length < 24) return { likely: false, reason: 'too_short' };
     if (str.length > 500) return { likely: false, reason: 'too_long' };
 
-    // Calculate entropy
     const entropy = calculateEntropy(str);
-
-    // Strict entropy threshold (raised from 4.5)
     if (entropy < 5.0) return { likely: false, reason: 'low_entropy', entropy };
+    if (isFalsePositive(str, { entropy })) return { likely: false, reason: 'false_positive', entropy };
 
-    // Check for false positives
-    if (isFalsePositive(str, { entropy })) {
-        return { likely: false, reason: 'false_positive', entropy };
-    }
-
-    // REQUIRE nearby secret keywords for entropy-only detection
     const hasContext = hasSecretKeywordsNearby(content, matchIndex, 80);
-    if (!hasContext) {
-        return { likely: false, reason: 'no_context', entropy };
-    }
+    if (!hasContext) return { likely: false, reason: 'no_context', entropy };
 
-    // Check character class diversity
     const charClasses = analyzeCharacterClasses(str);
-    if (!charClasses.hasMultiple) {
-        return { likely: false, reason: 'single_char_class', entropy };
-    }
+    if (!charClasses.hasMultiple) return { likely: false, reason: 'single_char_class', entropy };
 
-    // All checks passed
     return {
         likely: true,
         entropy,
         charClasses,
-        confidence: calculateEntropyConfidence(str, entropy, hasContext)
+        confidence: calculateEntropyConfidence(str, entropy, hasContext, charClasses),
     };
 }
 
-/**
- * Calculate confidence score for entropy-based detection
- */
-function calculateEntropyConfidence(str, entropy, hasContext) {
-    let confidence = 30; // Base for entropy detection
-
-    // Entropy contribution
-    if (entropy > 5.5) confidence += 20;
-    else if (entropy > 5.0) confidence += 10;
-
-    // Length contribution
-    if (str.length >= 32) confidence += 10;
-    else if (str.length >= 24) confidence += 5;
-
-    // Context contribution
-    if (hasContext) confidence += 20;
-
-    // Character diversity
-    const classes = analyzeCharacterClasses(str);
-    if (classes.count >= 3) confidence += 10;
-
-    return Math.min(100, confidence);
-}
-
-/**
- * Find potential secrets using entropy analysis
- * Only returns high-confidence findings
- */
-export function findEntropySecrets(content, filename = '') {
+export function findEntropySecrets(content, filename = '', lineOffsets = null) {
+    if (!hasAnySecretKeyword(content)) return [];
     const findings = [];
-    const lines = content.split('\n');
+    let offsets = lineOffsets;
 
-    // Extract quoted strings and values
-    const patterns = [
-        { regex: /"([^"]{24,200})"/g, type: 'double_quoted' },
-        { regex: /'([^']{24,200})'/g, type: 'single_quoted' },
-        { regex: /`([^`]{24,200})`/g, type: 'template' },
-        { regex: /[=:]\s*([A-Za-z0-9+/=_-]{24,200})\s*(?:[,;\n\r]|$)/g, type: 'assignment' },
-    ];
-
-    for (const { regex, type } of patterns) {
+    for (const { regex, type } of EXTRACTION_PATTERNS) {
         regex.lastIndex = 0;
         let match;
-
         while ((match = regex.exec(content)) !== null) {
+            if (!hasSecretKeywordsNearby(content, match.index, 80)) continue;
             const str = match[1] || match[0];
             const analysis = isLikelySecret(str, content, match.index);
-
             if (analysis.likely) {
-                const lineNumber = content.substring(0, match.index).split('\n').length;
-
+                if (!offsets) offsets = buildLineOffsets(content);
                 findings.push({
                     match: str,
                     index: match.index,
-                    line: lineNumber,
+                    line: getLineNumber(offsets, match.index),
                     entropy: analysis.entropy,
                     confidence: analysis.confidence,
                     type: 'high_entropy',
@@ -170,7 +126,6 @@ export function findEntropySecrets(content, filename = '') {
             }
         }
     }
-
     return findings;
 }
 

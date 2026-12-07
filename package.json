@@ -8,7 +8,7 @@
     },
     "type": "module",
     "scripts": {
-        "test": "node bin/git0x.js scan ./test"
+        "test": "node --test test/*.test.mjs"
     },
     "keywords": [
         "security",
