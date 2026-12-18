@@ -83,6 +83,16 @@ secrets:
 - `.git0xignore` — Additional patterns to ignore  
 - `.git0xbaseline` — Finding hashes to allow
 
+## Running the checks
+
+```bash
+npm test
+pip install z3-solver
+python verify/invariants.py
+```
+
+`verify/invariants.py` uses the Z3 solver to check the core logic.
+
 ## License
 
 MIT
