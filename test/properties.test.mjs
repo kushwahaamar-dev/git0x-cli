@@ -17,7 +17,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 
 import { scanContent, maskSecret } from '../src/scanner/engine.js';
 import { calculateEntropy, calculateNormalizedEntropy } from '../src/scanner/entropy.js';
-import { buildLineOffsets, getLineNumber } from '../src/scanner/context.js';
+import { buildLineOffsets, extractVariableName, getLineNumber } from '../src/scanner/context.js';
 import {
     compileIgnorePatterns,
     matchesIgnorePattern,
@@ -324,4 +324,36 @@ test('CLI integration: fail-closed exit codes, clean JSON/SARIF/GitHub output, b
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
+});
+
+test('extractVariableName matches the original patterns and stays linear on long identifier runs', () => {
+    const original = [
+        /(?:const|let|var|export)\s+(\w+)\s*=/,
+        /(\w+)\s*[:=]\s*["'`]/,
+        /"?(\w+)"?\s*:\s*["'`]/,
+        /\.(\w+)\s*=\s*["'`]/,
+        /\[['"](\w+)['"]\]\s*=\s*["'`]/,
+    ];
+    const reference = (line) => {
+        for (const re of original) {
+            const m = re.exec(line);
+            if (m) return m[1];
+        }
+        return null;
+    };
+
+    const rng = mulberry32(0x7661726e);
+    const atoms = ['a', 'b9', '_', 'key', 'API_KEY', ' ', '  ', ':', '=', '"', "'", '`', '.', '[', ']', 'const ', 'let ', 'export ', '-', '{', '}'];
+    for (let i = 0; i < 3000; i++) {
+        let line = '';
+        const n = 1 + Math.floor(rng() * 14);
+        for (let j = 0; j < n; j++) line += atoms[Math.floor(rng() * atoms.length)];
+        assert.equal(extractVariableName(line), reference(line), JSON.stringify(line));
+    }
+
+    const hex = 'ab12cd34'.repeat(8000);
+    const started = performance.now();
+    assert.equal(extractVariableName(`"data": "${hex}`), 'data');
+    assert.equal(extractVariableName(hex), null);
+    assert.ok(performance.now() - started < 1000, 'extractVariableName took too long on a 64k identifier run');
 });
