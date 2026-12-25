@@ -37,7 +37,7 @@ export const parseIgnoreFile = (content) =>
 export function compileIgnorePatterns(patterns) {
     const exact = new Set(), dirSubs = [], suffixes = [], prefixes = [], subpaths = [];
     for (const p of patterns) {
-        if (p.endsWith('/')) dirSubs.push(p.slice(0, -1));
+        if (p.endsWith('/')) dirSubs.push(p.slice(0, -1).replace(/^\/+/, ''));
         else if (p.includes('**')) subpaths.push(p.replace('**/', ''));
         else if (p.startsWith('*')) suffixes.push(p.slice(1));
         else if (p.endsWith('*')) prefixes.push(p.slice(0, -1));
