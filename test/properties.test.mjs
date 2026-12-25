@@ -301,3 +301,21 @@ test('CLI integration: fail-closed exit codes, clean JSON/SARIF/GitHub output, b
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test('Regression: directory ignore patterns match whole path segments only', () => {
+    const compiled = compileIgnorePatterns(['build/', 'out/']);
+    assert.equal(matchesIgnorePattern('build/x.js', compiled), true);
+    assert.equal(matchesIgnorePattern('src/build', compiled), true);
+    assert.equal(matchesIgnorePattern('src/rebuild.js', compiled), false);
+    assert.equal(matchesIgnorePattern('src/layout.js', compiled), false);
+    assert.equal(matchesIgnorePattern('/home/u/outputs/a.js', compiled), false);
+});
+
+test('Regression: parent directory names do not lower confidence', async () => {
+    const key = 'AKIA' + 'IOSFODNN7EXAMPLQ';
+    const content = `aws_access_key_id = "${key}"\n`;
+    const plain = await scanContent(content, 'app/config.js');
+    const nested = await scanContent(content, 'tests/config.js');
+    assert.ok(plain.length > 0);
+    assert.ok(nested.every(f => f.confidence < plain[0].confidence));
+});

@@ -16,7 +16,7 @@ const SECRET_KEYWORDS = [
 const SECRET_KEYWORDS_RE = new RegExp(SECRET_KEYWORDS.join('|'), 'i');
 const TEST_KEYWORDS_RE = /test|spec|mock|fake|dummy|stub|fixture|sample|example|demo|placeholder|template|todo|fixme/i;
 const LOGGING_RE = /console\.(?:log|info|warn|error|debug)|print\s*\(|logger?\.(?:log|info|warn|error|debug)|puts\s|echo\s/i;
-const TEST_FILE_RE = /\.(?:test|spec|stories)\.[jt]sx?$|__(?:tests|mocks|fixtures)__|\/(?:tests?|fixtures?|mocks?)\/|\.example\./;
+const TEST_FILE_RE = /\.(?:test|spec|stories)\.[jt]sx?$|__(?:tests|mocks|fixtures)__|(?:^|\/)(?:tests?|fixtures?|mocks?)\/|\.example\./;
 const SENSITIVE_FILE_RE = /\.env(?:$|\.)|\.(?:pem|key)$|credentials|secrets|config\.(?:prod|production)/i;
 
 const VAR_EXTRACT_PATTERNS = [

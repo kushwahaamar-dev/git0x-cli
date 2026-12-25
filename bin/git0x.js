@@ -10,7 +10,7 @@ import { createHash } from 'crypto';
 import { scanContent, maskSecret, SCANNABLE_EXTENSIONS, SEVERITY_ORDER } from '../src/scanner/engine.js';
 import { SECRET_PATTERNS } from '../src/scanner/patterns.js';
 
-const VERSION = '2.0.0';
+const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version;
 const MAX_FILE_SIZE = 2 * 1024 * 1024;
 const SNIFF_BUF = Buffer.allocUnsafe(8192);
 
@@ -48,9 +48,10 @@ export function compileIgnorePatterns(patterns) {
 
 export function matchesIgnorePattern(targetPath, c) {
     const name = basename(targetPath);
+    const dirPath = `/${targetPath.replace(/\\/g, '/')}/`;
     return (
         c.exact.has(name) ||
-        c.dirSubs.some(d => targetPath.includes(d)) ||
+        c.dirSubs.some(d => dirPath.includes(`/${d}/`)) ||
         c.suffixes.some(s => name.endsWith(s)) ||
         c.prefixes.some(p => name.startsWith(p)) ||
         c.subpaths.some(s => targetPath.includes(s))
@@ -93,7 +94,7 @@ function isBinaryFile(filePath) {
         const n = readSync(fd, SNIFF_BUF, 0, SNIFF_BUF.length, 0);
         return SNIFF_BUF.subarray(0, n).includes(0);
     } catch {
-        return true;
+        return false;
     } finally {
         if (fd !== undefined) try { closeSync(fd); } catch { }
     }
@@ -129,7 +130,7 @@ function getAllFiles(targetPath, ignore) {
         try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
         for (const entry of entries) {
             const fullPath = join(dir, entry.name);
-            if (matchesIgnorePattern(fullPath, ignore)) continue;
+            if (matchesIgnorePattern(relative(targetPath, fullPath), ignore)) continue;
             if (entry.isDirectory()) walk(fullPath);
             else if (entry.isFile() && isScannableName(entry.name)) addIfScannable(fullPath);
         }
@@ -264,17 +265,21 @@ async function scanCommand(targetPath, options) {
     const files = getAllFiles(resolvedPath, loadIgnorePatterns(resolvedPath));
     const baseline = loadBaseline(resolvedPath);
     const allFindings = [];
+    const unreadable = [];
 
     for (const file of files) {
         try {
-            const findings = await scanContent(readFileSync(file, 'utf-8'), file);
+            const findings = await scanContent(readFileSync(file, 'utf-8'), toRelPosix(resolvedPath, file));
             const filtered = findings.filter(f =>
                 (f.confidence ?? 70) >= minConfidence &&
                 (SEVERITY_ORDER[f.severity || 'medium'] || 0) >= minSevRank &&
                 !baseline.has(hashFinding(f))
             );
             if (filtered.length > 0) allFindings.push({ file, findings: filtered });
-        } catch { }
+        } catch (e) {
+            unreadable.push(file);
+            console.error(`${C.red}✗${C.reset} Could not scan ${toRelPosix(resolvedPath, file)}: ${e.message}`);
+        }
     }
 
     if (format === 'human') console.log(`${C.dim}Scanned ${files.length} files${C.reset}\n`);
@@ -285,7 +290,7 @@ async function scanCommand(targetPath, options) {
     else formatHuman(allFindings, resolvedPath);
 
     const hasFindings = allFindings.length > 0;
-    if (ci && hasFindings) process.exit(1);
+    if (ci && (hasFindings || unreadable.length > 0)) process.exit(1);
     return hasFindings;
 }
 
@@ -304,11 +309,11 @@ function initCommand() {
 echo "🔍 git0x: Scanning staged files..."
 SCANNER="npx -y git0x"
 command -v git0x >/dev/null 2>&1 && SCANNER="git0x"
-STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null)
+STAGED=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACM 2>/dev/null)
 [ -z "$STAGED" ] && echo "✓ No files to scan" && exit 0
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
-for FILE in $STAGED; do
+printf '%s\\n' "$STAGED" | while IFS= read -r FILE; do
   if [ -f "$FILE" ]; then
     mkdir -p "$TEMP_DIR/$(dirname "$FILE")" 2>/dev/null
     git show ":$FILE" > "$TEMP_DIR/$FILE" 2>/dev/null
@@ -341,10 +346,12 @@ async function baselineCommand(targetPath) {
     const hashes = [];
     for (const file of files) {
         try {
-            for (const f of await scanContent(readFileSync(file, 'utf-8'), file)) {
+            for (const f of await scanContent(readFileSync(file, 'utf-8'), toRelPosix(resolvedPath, file))) {
                 hashes.push(`${hashFinding(f)}  # ${f.name} in ${toRelPosix(resolvedPath, file)}:${f.line}`);
             }
-        } catch { }
+        } catch (e) {
+            console.error(`${C.red}✗${C.reset} Could not scan ${toRelPosix(resolvedPath, file)}: ${e.message}`);
+        }
     }
 
     if (hashes.length === 0) {
