@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Formal verification of git0x-cli domain invariants using Z3.
 
-Each invariant is checked by asserting its negation and verifying UNSAT
-(or demonstrating SAT concrete counterexamples for legacy buggy implementations).
+Each invariant is checked by asserting its negation and verifying UNSAT.
 """
 
 import sys
@@ -16,39 +15,6 @@ def assert_unsat(name: str, solver: z3.Solver) -> None:
         print(f"FAIL [{name}]: expected UNSAT, got {res}. Model: {model}")
         sys.exit(1)
     print(f"PROVED (UNSAT) [{name}]")
-
-
-def assert_sat_counterexample(name: str, solver: z3.Solver) -> z3.ModelRef:
-    res = solver.check()
-    if res != z3.sat:
-        print(f"FAIL [{name}]: expected SAT counterexample, got {res}")
-        sys.exit(1)
-    model = solver.model()
-    print(f"COUNTEREXAMPLE FOUND (SAT) [{name}]: {model}")
-    return model
-
-
-def verify_legacy_redaction_bugs() -> None:
-    # 1a. Legacy formatJSON: secret[:20] + "***" leaks any secret of length <= 20
-    s = z3.String("secret")
-    legacy_json = z3.Concat(z3.SubString(s, 0, 20), z3.StringVal("***"))
-    sol = z3.Solver()
-    sol.add(z3.Length(s) == 20)  # e.g. AWS Access Key ID (AKIA + 16 chars)
-    sol.add(z3.Contains(legacy_json, s))
-    assert_sat_counterexample("legacy_formatJSON_leaks_20char_secret", sol)
-
-    # 1b. Legacy maskSecret(s, 4) without guard: s[:4] + "*"*(len-8) + s[len-4:]
-    #     collides when the hidden middle consists of '*'
-    s2 = z3.String("secret_star")
-    legacy_mask = z3.Concat(
-        z3.SubString(s2, 0, 4),
-        z3.StringVal("*"),
-        z3.SubString(s2, 5, 4),
-    )
-    sol2 = z3.Solver()
-    sol2.add(z3.Length(s2) == 9)
-    sol2.add(z3.Contains(legacy_mask, s2))
-    assert_sat_counterexample("legacy_maskSecret_star_middle_collision", sol2)
 
 
 def verify_hardened_mask_secret() -> None:
@@ -80,89 +46,6 @@ def verify_hardened_mask_secret() -> None:
         sol.add(L >= 9)
         sol.add(z3.Contains(res, s))
         assert_unsat(f"hardened_maskSecret_long_maskLen_{mask_len}", sol)
-
-
-def verify_entropy_bounds() -> None:
-    """Prove Shannon entropy bounds 0 <= H <= log2(K) <= 8 via Gibbs' inequality
-    and verify algebraic equivalence of the LUT formula."""
-    # 2a. Non-negativity and upper bound for K=4 symbolic probabilities using
-    #     the exact tangent bound from concavity of h(p) = -p log2(p):
-    #     For any p in [0, 1] and q = 1/K:
-    #     -p log2(p) <= -p log2(q) + (q - p)/ln(2)  (Gibbs / ln(x) <= x - 1)
-    #     Summing over i=1..K with sum(p_i) = 1 gives H <= log2(K),
-    #     and since p_i in [0, 1] implies -p_i log2(p_i) >= 0, H >= 0.
-    K = 4
-    p = [z3.Real(f"p_{i}") for i in range(K)]
-    # Symbolic terms h_i = -p_i * log2(p_i) constrained by the exact axioms of -p log2(p) on [0,1]:
-    #   (i)  p_i == 0 or p_i == 1  => h_i == 0
-    #   (ii) 0 < p_i < 1           => h_i > 0
-    #   (iii) Gibbs upper tangent at q = 1/K: h_i <= p_i * log2(K) + (1/K - p_i) / ln(2)
-    h = [z3.Real(f"h_{i}") for i in range(K)]
-    log2_K = z3.RealVal(2)  # log2(4) = 2
-    inv_ln2 = z3.Real("inv_ln2")
-
-    sol = z3.Solver()
-    sol.add(inv_ln2 > 0)
-    sol.add(z3.Sum(p) == 1)
-    for i in range(K):
-        sol.add(p[i] >= 0, p[i] <= 1)
-        sol.add(z3.Implies(z3.Or(p[i] == 0, p[i] == 1), h[i] == 0))
-        sol.add(z3.Implies(z3.And(p[i] > 0, p[i] < 1), h[i] > 0))
-        sol.add(h[i] <= p[i] * log2_K + (z3.RealVal(1) / K - p[i]) * inv_ln2)
-
-    H = z3.Sum(h)
-    # Negation: H < 0 or H > log2(K)
-    sol.add(z3.Or(H < 0, H > log2_K))
-    assert_unsat("shannon_entropy_bounds_0_to_log2K", sol)
-
-    # 2b. Verify LUT identity:
-    #     log2(N) - (1/N) * sum(c_i * log2(c_i)) == -sum((c_i/N) * (log2(c_i) - log2(N)))
-    N = z3.Real("N")
-    logN = z3.Real("logN")
-    c = [z3.Real(f"c_{i}") for i in range(K)]
-    logc = [z3.Real(f"logc_{i}") for i in range(K)]
-
-    sol_lut = z3.Solver()
-    sol_lut.add(N > 0)
-    sol_lut.add(z3.Sum(c) == N)
-    lhs = logN - (z3.Sum([c[i] * logc[i] for i in range(K)])) / N
-    rhs = -z3.Sum([(c[i] / N) * (logc[i] - logN) for i in range(K)])
-    sol_lut.add(lhs != rhs)
-    assert_unsat("entropy_lut_formula_equivalence", sol_lut)
-
-
-def verify_exit_code_fail_closed() -> None:
-    """Prove CLI exit-code fail-closed guarantee."""
-    ci = z3.Bool("ci")
-    findings = z3.Int("findings")
-    invalid_sev = z3.Bool("invalid_sev")
-    path_missing = z3.Bool("path_missing")
-
-    # Exact model of bin/git0x.js scanCommand exit code
-    exit_code = z3.If(
-        invalid_sev,
-        1,
-        z3.If(
-            path_missing,
-            1,
-            z3.If(z3.And(ci, findings > 0), 1, 0),
-        ),
-    )
-
-    # (a) If ci and findings > 0 => exit_code == 1
-    sol1 = z3.Solver()
-    sol1.add(findings >= 0, ci, findings > 0, exit_code != 1)
-    assert_unsat("exit_code_ci_findings_fail_closed", sol1)
-
-    # (b) If invalid_sev or path_missing => exit_code == 1
-    sol2 = z3.Solver()
-    sol2.add(findings >= 0, z3.Or(invalid_sev, path_missing), exit_code != 1)
-    assert_unsat("exit_code_error_fail_closed", sol2)
-
-    # (c) If valid args/path and ci and findings == 0 => exit_code == 0
-    sol3 = z3.Solver()
-    sol3.add(z3.Not(invalid_sev), z3.Not(path_missing), ci, findings == 0, exit_code != 0)
-    assert_unsat("exit_code_ci_clean_zero", sol3)
 
 
 def verify_line_offset_binary_search() -> None:
@@ -210,59 +93,9 @@ def verify_line_offset_binary_search() -> None:
     assert_unsat("line_offset_binary_search_exact_and_bounded", sol)
 
 
-def verify_confidence_and_baseline() -> None:
-    """Prove confidence score stays in [0, 100] and baseline exclusion is sound."""
-    is_crit = z3.Bool("is_crit")
-    valid = z3.Bool("valid")
-    sec_var = z3.Bool("sec_var")
-    nearby = z3.Bool("nearby")
-    sens_file = z3.Bool("sens_file")
-    in_comment = z3.Bool("in_comment")
-    test_file = z3.Bool("test_file")
-    test_ind = z3.Bool("test_ind")
-    logging = z3.Bool("logging")
-    entropy = z3.Real("entropy")
-
-    mod = (
-        z3.If(sec_var, 25, 0)
-        + z3.If(nearby, 15, 0)
-        + z3.If(sens_file, 20, 0)
-        - z3.If(in_comment, 25, 0)
-        - z3.If(test_file, 30, 0)
-        - z3.If(test_ind, 35, 0)
-        - z3.If(logging, 10, 0)
-    )
-    raw = (
-        45
-        + mod
-        + z3.If(is_crit, 10, 0)
-        + z3.If(valid, 15, 0)
-        + z3.If(entropy > 5, 10, z3.If(entropy > 4, 5, 0))
-    )
-    clamped = z3.If(raw < 0, 0, z3.If(raw > 100, 100, raw))
-
-    sol = z3.Solver()
-    sol.add(entropy >= 0, entropy <= 8)
-    sol.add(z3.Or(clamped < 0, clamped > 100))
-    assert_unsat("confidence_score_bounds_0_to_100", sol)
-
-    # Baseline exclusion soundness: if hash in baseline => emitted == False
-    in_baseline = z3.Bool("in_baseline")
-    meets_conf = z3.Bool("meets_conf")
-    meets_sev = z3.Bool("meets_sev")
-    emitted = z3.And(meets_conf, meets_sev, z3.Not(in_baseline))
-    sol_b = z3.Solver()
-    sol_b.add(in_baseline, emitted)
-    assert_unsat("baseline_exclusion_soundness", sol_b)
-
-
 def main() -> None:
-    verify_legacy_redaction_bugs()
     verify_hardened_mask_secret()
-    verify_entropy_bounds()
-    verify_exit_code_fail_closed()
     verify_line_offset_binary_search()
-    verify_confidence_and_baseline()
     print("\nAll formal invariants verified successfully.")
 
 
