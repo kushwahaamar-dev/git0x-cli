@@ -24,10 +24,12 @@ const LOGGING_RE = /console\.(?:log|info|warn|error|debug)|print\s*\(|logger?\.(
 const TEST_FILE_RE = /\.(?:test|spec|stories)\.[jt]sx?$|__(?:tests|mocks|fixtures)__|\/(?:tests?|fixtures?|mocks?)\/|\.example\./;
 const SENSITIVE_FILE_RE = /\.env(?:$|\.)|\.(?:pem|key)$|credentials|secrets|config\.(?:prod|production)/i;
 
+// (?<!\w) keeps these linear: without it a failed match retries from every position inside a long
+// identifier or hex run, which is quadratic on single-line files such as minified JSON.
 const VAR_EXTRACT_PATTERNS = [
     /(?:const|let|var|export)\s+(\w+)\s*=/,
-    /(\w+)\s*[:=]\s*["'`]/,
-    /"?(\w+)"?\s*:\s*["'`]/,
+    /(?<!\w)(\w+)\s*[:=]\s*["'`]/,
+    /"?(?<!\w)(\w+)"?\s*:\s*["'`]/,
     /\.(\w+)\s*=\s*["'`]/,
     /\[['"](\w+)['"]\]\s*=\s*["'`]/,
 ];
