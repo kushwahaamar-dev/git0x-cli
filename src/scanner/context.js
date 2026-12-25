@@ -1,8 +1,3 @@
-/**
- * Context Analyzer
- * Analyzes code context to determine if a potential secret is real
- */
-
 const SECRET_KEYWORDS = [
     'api_key', 'apikey', 'api-key',
     'secret', 'secret_key', 'secretkey',
@@ -21,7 +16,7 @@ const SECRET_KEYWORDS = [
 const SECRET_KEYWORDS_RE = new RegExp(SECRET_KEYWORDS.join('|'), 'i');
 const TEST_KEYWORDS_RE = /test|spec|mock|fake|dummy|stub|fixture|sample|example|demo|placeholder|template|todo|fixme/i;
 const LOGGING_RE = /console\.(?:log|info|warn|error|debug)|print\s*\(|logger?\.(?:log|info|warn|error|debug)|puts\s|echo\s/i;
-const TEST_FILE_RE = /\.(?:test|spec|stories)\.[jt]sx?$|__(?:tests|mocks|fixtures)__|\/(?:tests?|fixtures?|mocks?)\/|\.example\./;
+const TEST_FILE_RE = /\.(?:test|spec|stories)\.[jt]sx?$|__(?:tests|mocks|fixtures)__|(?:^|\/)(?:tests?|fixtures?|mocks?)\/|\.example\./;
 const SENSITIVE_FILE_RE = /\.env(?:$|\.)|\.(?:pem|key)$|credentials|secrets|config\.(?:prod|production)/i;
 
 // (?<!\w) keeps these linear: without it a failed match retries from every position inside a long
@@ -138,16 +133,3 @@ export function analyzeContext(content, match, matchIndex, filePath = '') {
         confidenceModifier: modifier,
     };
 }
-
-export default {
-    extractVariableName,
-    isSecretVariableName,
-    hasAnySecretKeyword,
-    hasSecretKeywordsNearby,
-    isComment,
-    isLoggingStatement,
-    isTestFile,
-    isSensitiveFile,
-    hasTestIndicators,
-    analyzeContext,
-};

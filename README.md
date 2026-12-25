@@ -91,7 +91,7 @@ pip install z3-solver
 python verify/invariants.py
 ```
 
-`verify/invariants.py` uses the Z3 solver to check the core logic.
+`verify/invariants.py` uses the Z3 solver on small models of the masking and line-lookup logic: that `maskSecret` never returns the secret it masks and that the line-number lookup is exact.
 
 ## License
 
