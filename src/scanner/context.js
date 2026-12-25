@@ -1,8 +1,3 @@
-/**
- * Context Analyzer
- * Analyzes code context to determine if a potential secret is real
- */
-
 const SECRET_KEYWORDS = [
     'api_key', 'apikey', 'api-key',
     'secret', 'secret_key', 'secretkey',
@@ -136,16 +131,3 @@ export function analyzeContext(content, match, matchIndex, filePath = '') {
         confidenceModifier: modifier,
     };
 }
-
-export default {
-    extractVariableName,
-    isSecretVariableName,
-    hasAnySecretKeyword,
-    hasSecretKeywordsNearby,
-    isComment,
-    isLoggingStatement,
-    isTestFile,
-    isSensitiveFile,
-    hasTestIndicators,
-    analyzeContext,
-};

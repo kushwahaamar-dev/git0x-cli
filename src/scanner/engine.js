@@ -21,11 +21,6 @@ export const SCANNABLE_EXTENSIONS = new Set([
 
 export const SEVERITY_ORDER = { critical: 4, high: 3, medium: 2, low: 1 };
 
-const SKIP_PATH_SEGMENTS = [
-    'node_modules', 'vendor', '.git', 'dist', 'build', '__pycache__',
-    '.min.js', '.min.css', '.map', 'package-lock.json', 'yarn.lock',
-];
-
 function extractLiteralHint(regex) {
     if (regex.ignoreCase) return null;
     let src = regex.source.replace(/^\(\?<![^)]+\)/, '');
@@ -68,15 +63,6 @@ export function maskSecret(secret, visibleChars = 4) {
     const maskLen = Math.min(16, Math.max(4, len - vis * 2));
     const masked = `${secret.slice(0, vis)}${'*'.repeat(maskLen)}${secret.slice(len - vis)}`;
     return masked.includes(secret) ? '[REDACTED]' : masked;
-}
-
-export function isScannableFile(filename) {
-    const lower = filename.toLowerCase();
-    if (SKIP_PATH_SEGMENTS.some(seg => lower.includes(seg))) return false;
-    const base = lower.slice(Math.max(lower.lastIndexOf('/'), lower.lastIndexOf('\\')) + 1);
-    if (base === 'dockerfile' || base.startsWith('.env')) return true;
-    const dot = base.lastIndexOf('.');
-    return dot !== -1 && SCANNABLE_EXTENSIONS.has(base.slice(dot));
 }
 
 function calculateConfidence(config, context, entropy, match) {
@@ -205,39 +191,6 @@ export async function scanContent(content, filename = 'unknown', options = {}) {
     return findings;
 }
 
-export async function scanFiles(files, options = {}, onProgress = null) {
-    const allFindings = [];
-    let scanned = 0;
-
-    for (const file of files) {
-        if (!isScannableFile(file.name)) continue;
-        const findings = await scanContent(file.content, file.name, options);
-        allFindings.push(...findings);
-        scanned++;
-        onProgress?.({ current: scanned, total: files.length, file: file.name, findingsCount: findings.length });
-    }
-
-    const bySeverity = { critical: 0, high: 0, medium: 0, low: 0 };
-    const byType = {};
-    for (const f of allFindings) {
-        if (f.severity in bySeverity) bySeverity[f.severity]++;
-        byType[f.type] = (byType[f.type] || 0) + 1;
-    }
-
-    return {
-        findings: allFindings,
-        summary: {
-            totalFiles: files.length,
-            scannedFiles: scanned,
-            skippedFiles: files.length - scanned,
-            totalFindings: allFindings.length,
-            bySeverity,
-            byType,
-            timestamp: new Date().toISOString(),
-        },
-    };
-}
-
 export function quickScan(content) {
     const findings = [];
     let lineOffsets = null;
@@ -261,5 +214,3 @@ export function quickScan(content) {
     }
     return findings;
 }
-
-export default { scanContent, scanFiles, quickScan, maskSecret, isScannableFile };

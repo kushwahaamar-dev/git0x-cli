@@ -1,11 +1,5 @@
 /**
  * Property-based and regression tests for git0x-cli.
- *
- * Git history note: `git log` has 4 commits and 0 prior bug-fix commits.
- * These tests cover core domain properties plus regression tests for bugs
- * discovered and fixed during the overhaul (raw secret leakage in human/JSON
- * output, maskSecret star-collision, SARIF ruleId/banner corruption, baseline
- * inline-comment parsing, contextRequired case-sensitivity, and CLI fail-closed).
  */
 
 import test from 'node:test';
@@ -16,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 import { scanContent, maskSecret } from '../src/scanner/engine.js';
-import { calculateEntropy, calculateNormalizedEntropy } from '../src/scanner/entropy.js';
+import { calculateEntropy } from '../src/scanner/entropy.js';
 import { buildLineOffsets, getLineNumber } from '../src/scanner/context.js';
 import {
     compileIgnorePatterns,
@@ -88,7 +82,6 @@ test('Property: maskSecret never contains the full secret as a substring', () =>
         }
     }
 
-    // 500 randomized secrets of lengths 1..120
     for (let i = 0; i < 500; i++) {
         const len = 1 + Math.floor(rng() * 120);
         const s = randStr(rng, fullAlphabet, len);
@@ -105,17 +98,12 @@ test('Property: Shannon entropy bounds [0, 8], uniformity max, and LUT exactness
 
     assert.equal(calculateEntropy(''), 0);
     assert.equal(calculateEntropy('x'), 0);
-    assert.equal(calculateNormalizedEntropy(''), 0);
-    assert.equal(calculateNormalizedEntropy('x'), 0);
 
-    // Uniform single-char strings always have entropy 0
     for (let len = 1; len <= 600; len += 37) {
         const s = 'A'.repeat(len);
         assert.equal(calculateEntropy(s), 0);
-        assert.equal(calculateNormalizedEntropy(s), 0);
     }
 
-    // Uniform strings over K distinct symbols achieve exact log2(K)
     for (const k of [2, 4, 8, 16, 32, 64]) {
         const alphabet = asciiAlphabet.slice(0, k);
         const repeated = alphabet.repeat(4);
@@ -134,12 +122,8 @@ test('Property: Shannon entropy bounds [0, 8], uniformity max, and LUT exactness
         assert.ok(h >= 0 && h <= 8, `Entropy out of [0, 8]: ${h}`);
         assert.ok(h <= Math.log2(unique) + 1e-12, `Entropy ${h} exceeded log2(${unique})`);
         assert.ok(Math.abs(h - ref) < 1e-11, `LUT mismatch: ${h} vs ${ref}`);
-
-        const norm = calculateNormalizedEntropy(s);
-        assert.ok(norm >= 0 && norm <= 1 + 1e-12, `Normalized entropy out of [0, 1]: ${norm}`);
     }
 
-    // Non-ASCII code units (>= 256)
     const unicode = 'αβγδεζηθικλμνξοπρστυφχψω'.repeat(3);
     assert.ok(Math.abs(calculateEntropy(unicode) - referenceEntropy(unicode)) < 1e-12);
 });
@@ -223,13 +207,11 @@ test('Property: SARIF 2.1.0 structural validity and ruleId resolution', async ()
         assert.ok(!loc.artifactLocation.uri.includes('\\'));
         assert.ok(loc.region.startLine >= 1);
         assert.match(r.fingerprints['git0x/hash'], /^[0-9a-f]{16}$/);
-        // Ensure raw secrets never appear in SARIF payload
         const serialized = JSON.stringify(r);
         assert.equal(serialized.includes(awsKey), false);
         assert.equal(serialized.includes(ghKey), false);
     }
 
-    // JSON report also never leaks raw secrets
     const jsonReport = buildJSONReport([{ file: '/repo/app.env', findings }], '/repo');
     const jsonStr = JSON.stringify(jsonReport);
     assert.equal(jsonStr.includes(awsKey), false);
@@ -276,7 +258,6 @@ test('CLI integration: fail-closed exit codes, clean JSON/SARIF/GitHub output, b
         // Binary file with NUL bytes containing a secret-like pattern should be skipped cleanly
         writeFileSync(join(dir, 'blob.js'), Buffer.concat([Buffer.from([0, 1, 2, 0]), Buffer.from(`ghp_${randStr(rng, SAFE_SECRET_ALPHA, 36)}`)]));
 
-        // 1. --ci fails closed with exit code 1 when secret found; binary file skipped
         const ciFail = spawnSync(process.execPath, [CLI_PATH, 'scan', dir, '--ci', '--format', 'json'], { encoding: 'utf8' });
         assert.equal(ciFail.status, 1);
         const parsedJson = JSON.parse(ciFail.stdout);
@@ -286,14 +267,13 @@ test('CLI integration: fail-closed exit codes, clean JSON/SARIF/GitHub output, b
         assert.ok(parsedJson.results[0].findings.some(f => f.name === 'GitHub Personal Access Token'));
         assert.equal(ciFail.stdout.includes(secret), false, 'JSON output leaked raw secret');
 
-        // 2. --format sarif produces valid parseable SARIF with no banner
+        // SARIF output has no banner
         const sarifRun = spawnSync(process.execPath, [CLI_PATH, 'scan', dir, '--format', 'sarif'], { encoding: 'utf8' });
         assert.equal(sarifRun.status, 0);
         const parsedSarif = JSON.parse(sarifRun.stdout);
         assert.equal(parsedSarif.version, '2.1.0');
         assert.ok(parsedSarif.runs[0].results.some(r => r.ruleId === 'github_pat'));
 
-        // 3. --format github produces clean annotations
         const ghRun = spawnSync(process.execPath, [CLI_PATH, 'scan', dir, '--format', 'github'], { encoding: 'utf8' });
         assert.equal(ghRun.status, 0);
         const ghLines = ghRun.stdout.trim().split('\n');
@@ -302,22 +282,18 @@ test('CLI integration: fail-closed exit codes, clean JSON/SARIF/GitHub output, b
             assert.match(line, /^::(error|warning) file=app\.js,line=1::.+: Secret detected$/);
         }
 
-        // 4. --format human never leaks raw secret
         const humanRun = spawnSync(process.execPath, [CLI_PATH, 'scan', dir], { encoding: 'utf8' });
         assert.equal(humanRun.status, 0);
         assert.equal(humanRun.stdout.includes(secret), false, 'Human output leaked raw secret');
 
-        // 5. Invalid --min-severity fails closed with exit code 1
         const badSev = spawnSync(process.execPath, [CLI_PATH, 'scan', dir, '--min-severity', 'invalid'], { encoding: 'utf8' });
         assert.equal(badSev.status, 1);
 
-        // 6. Baseline creation + subsequent --ci scan exits 0
         execFileSync(process.execPath, [CLI_PATH, 'baseline', dir], { encoding: 'utf8' });
         const ciAfterBaseline = spawnSync(process.execPath, [CLI_PATH, 'scan', dir, '--ci', '--format', 'json'], { encoding: 'utf8' });
         assert.equal(ciAfterBaseline.status, 0);
         assert.equal(JSON.parse(ciAfterBaseline.stdout).summary.findings, 0);
 
-        // 7. Single-file scan works
         const singleFile = spawnSync(process.execPath, [CLI_PATH, 'scan', join(dir, 'app.js'), '--format', 'json'], { encoding: 'utf8' });
         assert.equal(singleFile.status, 0);
         assert.ok(JSON.parse(singleFile.stdout).summary.findings >= 1);

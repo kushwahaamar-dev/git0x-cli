@@ -47,12 +47,6 @@ export function calculateEntropy(str) {
     return h > 0 ? h : 0;
 }
 
-export function calculateNormalizedEntropy(str) {
-    if (!str || str.length <= 1) return 0;
-    const maxH = str.length <= LUT_SIZE ? LOG2_LUT[str.length] : Math.log2(str.length);
-    return maxH > 0 ? calculateEntropy(str) / maxH : 0;
-}
-
 export function analyzeCharacterClasses(str) {
     let lowercase = false, uppercase = false, digits = false, special = false;
     for (let i = 0; i < str.length; i++) {
@@ -84,7 +78,7 @@ export function isLikelySecret(str, content = '', matchIndex = 0) {
 
     const entropy = calculateEntropy(str);
     if (entropy < 5.0) return { likely: false, reason: 'low_entropy', entropy };
-    if (isFalsePositive(str, { entropy })) return { likely: false, reason: 'false_positive', entropy };
+    if (isFalsePositive(str)) return { likely: false, reason: 'false_positive', entropy };
 
     const hasContext = hasSecretKeywordsNearby(content, matchIndex, 80);
     if (!hasContext) return { likely: false, reason: 'no_context', entropy };
@@ -128,11 +122,3 @@ export function findEntropySecrets(content, filename = '', lineOffsets = null) {
     }
     return findings;
 }
-
-export default {
-    calculateEntropy,
-    calculateNormalizedEntropy,
-    analyzeCharacterClasses,
-    isLikelySecret,
-    findEntropySecrets,
-};

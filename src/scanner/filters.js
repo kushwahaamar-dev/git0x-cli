@@ -6,13 +6,6 @@ const BASE64_CANDIDATE_RE = /^[A-Za-z0-9+/]+={0,2}$/;
 const DECODED_TEST_RE = /example|test|demo|localhost/i;
 const NON_SECRET_PREFIX_RE = /^(?:data:image\/|data:application\/|https?:\/\/|file:\/\/|mailto:|tel:)/i;
 
-const BENIGN_VARIABLE_NAMES = [
-    'id', 'uuid', 'guid', 'hash', 'checksum', 'digest',
-    'signature', 'nonce', 'salt', 'iv', 'vector',
-    'session', 'transaction', 'request', 'response',
-    'version', 'revision', 'commit', 'ref', 'sha',
-];
-
 export function isUUID(str) {
     return str.length === 36 && UUID_RE.test(str);
 }
@@ -45,22 +38,6 @@ export function hasNonSecretPrefix(str) {
     return NON_SECRET_PREFIX_RE.test(str);
 }
 
-export function isBenignVariableName(variableName) {
-    const lower = variableName.toLowerCase();
-    for (let i = 0; i < BENIGN_VARIABLE_NAMES.length; i++) {
-        const name = BENIGN_VARIABLE_NAMES[i];
-        if (
-            lower === name ||
-            lower.endsWith(`_${name}`) ||
-            lower.endsWith(`${name}id`) ||
-            lower.startsWith(`${name}_`)
-        ) {
-            return true;
-        }
-    }
-    return false;
-}
-
 export function isEncodedBinary(str) {
     if (str.startsWith('iVBORw0KGgo') || str.startsWith('/9j/') || str.startsWith('R0lGODlh')) {
         return true;
@@ -78,21 +55,6 @@ export function getFalsePositiveReason(str) {
     return null;
 }
 
-export function isFalsePositive(str, context = {}) {
-    if (getFalsePositiveReason(str) !== null) return true;
-    if (context.variableName && isBenignVariableName(context.variableName)) {
-        if (!context.entropy || context.entropy < 5.5) return true;
-    }
-    return false;
+export function isFalsePositive(str) {
+    return getFalsePositiveReason(str) !== null;
 }
-
-export default {
-    isUUID,
-    isHash,
-    isPlaceholder,
-    hasNonSecretPrefix,
-    isBenignVariableName,
-    isEncodedBinary,
-    isFalsePositive,
-    getFalsePositiveReason,
-};
